@@ -1,0 +1,32 @@
+# Illustrative geometry only. Measure a new homography on the actual vehicle.
+# Rigidly mount a camera with enough horizontal field of view to see both walls
+# at the lookahead, use the same resolution/crop and align it with the chassis.
+# Undistort first if using a lens with material distortion.
+# Mark four floor points, measure x from the chassis centerline (right positive)
+# and z from the rear axle reference (forward positive) with a tape, then record
+# their corresponding pixel centers in the active camera frame. Use a convex
+# quadrilateral covering both the near path and the chosen lookahead distance.
+# Points are listed near-left, near-right, far-right, far-left in both arrays.
+[vision]
+image_size = [640, 480]
+image_points = [[48, 452], [592, 452], [458, 259], [182, 259]]
+ground_points = [[-0.45, 0.32], [0.45, 0.32], [0.64, 1.35], [-0.64, 1.35]]
+bounds = [-1.0, 1.0, 0.15, 1.65]
+lookahead_m = 0.31
+lane_fit_range_m = [0.25, 0.78]
+lane_width_range_m = [0.48, 1.18]
+nominal_lane_width_m = 0.82
+pixels_per_m = 180
+parking_gap_range_m = [0.16, 0.47]
+min_object_area_px = 22
+
+# Calibrate with real field samples under practice lighting. For obstacle mode,
+# the reference track width between borders is 1.00 m; set the one-wall estimate
+# accordingly if that width applies to the selected venue and round.
+[vision.hsv]
+wall = [[[0, 0, 0], [179, 255, 79]]]
+red = [[[0, 115, 75], [8, 255, 255]], [[165, 115, 75], [179, 255, 255]]]
+green = [[[42, 85, 65], [86, 255, 255]]]
+orange = [[[9, 105, 80], [28, 255, 255]]]
+blue = [[[95, 100, 70], [132, 255, 255]]]
+magenta = [[[136, 105, 75], [164, 255, 255]]]

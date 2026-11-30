@@ -1,0 +1,30 @@
+# Vehicle-local setup. Copy as local-vehicle.toml and measure the actual chassis.
+[runtime]
+serial_port = "/dev/serial/by-id/replace-with-motor-controller"
+camera = 0
+camera_width = 640
+camera_height = 480
+camera_fps = 30
+calibration_confirmed = false
+# Change after both physical calibration and lifted-wheel checks pass.
+# Use a writable path if configured. Keep logs local and inspect after the round.
+# log_path = "round.jsonl"
+
+[controller]
+challenge = "auto"
+wheelbase_m = 0.16
+vehicle_length_m = 0.20
+vehicle_width_m = 0.125
+rear_overhang_m = 0.042
+meters_per_tick = 0.005
+max_steer_rad = 0.50
+lookahead_m = 0.31
+cruise = 350
+curve = 220
+obstacle = 190
+park = 145
+parking_creep = 105
+parking_brake_distance_m = 0.003
+rear_sensor_inset_m = 0.06
+rear_min_mm = 100
+race_seconds = 180
