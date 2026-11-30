@@ -1,5 +1,9 @@
 # 应用更新日志
 
+## 2026-11-30
+
+- **Wings 2.3.0（Build 26）** · 横向自适应面板、可调悬停、液态玻璃动画与常驻 AI，支持聊天直接引用中转站文件。详见[Wings 更新日志](apps/lanxia/CHANGELOG.md)。
+
 ## 2026-11-26
 
 - **Wings 2.2.3（Build 25）** · 应用更名为「Wings」。详见[Wings 更新日志](apps/lanxia/CHANGELOG.md)。

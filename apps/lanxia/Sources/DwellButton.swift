@@ -11,10 +11,16 @@ extension EnvironmentValues {
         get { self[DwellPreviewKey.self] }
         set { self[DwellPreviewKey.self] = newValue }
     }
+
+    var dwellOpenSeconds: Double {
+        get { self[DwellSecondsKey.self] }
+        set { self[DwellSecondsKey.self] = newValue }
+    }
 }
 
 private struct DwellEnabledKey: EnvironmentKey { static let defaultValue = true }
 private struct DwellPreviewKey: EnvironmentKey { static let defaultValue: DwellPreview? = nil }
+private struct DwellSecondsKey: EnvironmentKey { static let defaultValue = DwellPreferences.defaultSeconds }
 
 extension Notification.Name {
     static let cancelDwellActivation = Self("StashCatCancelDwellActivation")
@@ -54,18 +60,21 @@ final class DwellPreview: ObservableObject {
 struct DwellButton<Label: View>: View {
     let target: String
     var allowsDwell = true
+    var confirmOnDwell = false
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
     @Environment(\.dwellToOpenEnabled) private var dwellToOpenEnabled
+    @Environment(\.dwellOpenSeconds) private var dwellOpenSeconds
     @Environment(\.dwellPreview) private var preview
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activation = DwellActivation()
     @State private var owner = UUID()
     @State private var isCountingDown = false
+    @State private var isConfirming = false
 
-    private var canDwell: Bool { dwellToOpenEnabled && isEnabled && allowsDwell }
+    private var canDwell: Bool { dwellToOpenEnabled && isEnabled && allowsDwell && !isConfirming }
     private var highlight: RoundedRectangle { RoundedRectangle(cornerRadius: 7) }
 
     var body: some View {
@@ -78,15 +87,15 @@ struct DwellButton<Label: View>: View {
         .overlay {
             if isCountingDown {
                 highlight
-                    .fill(.primary.opacity(0.10))
-                    .overlay(highlight.strokeBorder(.primary.opacity(0.42), lineWidth: 1))
+                    .fill(Color.accentColor.opacity(0.14))
+                    .overlay(highlight.strokeBorder(Color.accentColor.opacity(0.60), lineWidth: 1))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
         .overlay(alignment: .bottom) {
             Capsule()
-                .fill(.primary.opacity(0.82))
+                .fill(Color.accentColor)
                 .frame(height: 2)
                 .scaleEffect(x: isCountingDown ? 1 : 0, y: 1, anchor: .leading)
                 .allowsHitTesting(false)
@@ -101,24 +110,32 @@ struct DwellButton<Label: View>: View {
         .onChange(of: canDwell) { _, allowed in
             if !allowed { cancelDwell() }
         }
+        .onChange(of: dwellOpenSeconds) { _, _ in cancelDwell() }
+        .onChange(of: target) { _, _ in cancelDwell() }
+        .onChange(of: confirmOnDwell) { _, _ in cancelDwell() }
         .onReceive(NotificationCenter.default.publisher(for: .cancelDwellActivation)) { _ in cancelDwell() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in cancelDwell() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in cancelDwell() }
         .onDisappear(perform: endHover)
+        .alert("执行「\(target)」？", isPresented: $isConfirming) {
+            Button("取消", role: .cancel) { }
+            Button("继续") { if isEnabled { action() } }
+        }
     }
 
     private func beginHover() {
         guard canDwell, NSEvent.pressedMouseButtons == 0,
               preview?.canStart(at: NSEvent.mouseLocation) != false else { return }
-        let started = activation.pointerEntered {
+        let started = activation.pointerEntered(seconds: dwellOpenSeconds) {
             isCountingDown = false
             guard NSEvent.pressedMouseButtons == 0 else { preview?.clear(owner: owner); return }
             if let preview, !preview.finish(owner: owner, at: NSEvent.mouseLocation) { return }
-            action()
+            if confirmOnDwell { isConfirming = true }
+            else { action() }
         }
         if started {
-            preview?.show(target, owner: owner)
-            withAnimation(reduceMotion ? nil : .linear(duration: DwellActivation.delay.timeInterval)) {
+            preview?.show(confirmOnDwell ? "\(target)（确认）" : target, owner: owner)
+            withAnimation(reduceMotion ? nil : .linear(duration: DwellPreferences.clamp(dwellOpenSeconds))) {
                 isCountingDown = true
             }
         }
@@ -158,8 +175,27 @@ struct DwellMenu<Label: View, MenuContent: View>: View {
     }
 }
 
-private extension Duration {
-    var timeInterval: Double {
-        Double(components.seconds) + Double(components.attoseconds) / 1e18
+struct DwellToggle: View {
+    let title: String
+    @Binding var isOn: Bool
+    var confirmOnDwell = false
+
+    var body: some View {
+        DwellButton(target: "\(isOn ? "关闭" : "开启")\(title)", confirmOnDwell: confirmOnDwell,
+                    action: { isOn.toggle() }) {
+            HStack(spacing: 10) {
+                Text(title)
+                Spacer()
+                Capsule()
+                    .fill(isOn ? Color.accentColor : Color.primary.opacity(0.20))
+                    .frame(width: 30, height: 16)
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle().fill(.white).frame(width: 12, height: 12).padding(2)
+                    }
+            }.padding(.vertical, 3)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
     }
 }
+

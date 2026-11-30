@@ -62,9 +62,9 @@ struct MailView: View {
             }
             Spacer(minLength: 3)
             if store.isSyncing { ProgressView().controlSize(.small).frame(width: 14) }
-            Button {
+            DwellButton(target: "刷新 Outlook 邮件", confirmOnDwell: true, action: {
                 Task { await store.sync() }
-            } label: { Image(systemName: "arrow.clockwise") }
+            }) { Image(systemName: "arrow.clockwise") }
                 .disabled(store.isSyncing).help("通过已连接的 Microsoft Outlook 刷新邮件")
                 .accessibilityLabel("刷新 Outlook 邮件")
             DwellMenu(target: "Outlook 选项") { dismiss in
@@ -81,7 +81,10 @@ struct MailView: View {
                     ruleText = store.actionKeywords.joined(separator: "，")
                     showRules = true
                 }) { Text("处理关键词…") }
-                Button("打开 Outlook") { dismiss(); OutlookBridge.openOutlook() }
+                DwellButton(target: "打开 Outlook", confirmOnDwell: true, action: {
+                    dismiss()
+                    OutlookBridge.openOutlook()
+                }) { Text("打开 Outlook") }
             } label: { Image(systemName: "ellipsis.circle") }
                 .frame(width: 20).help("Outlook 选项").accessibilityLabel("Outlook 选项")
         }
@@ -121,6 +124,7 @@ struct MailView: View {
                     }
                 }.font(.system(size: 9)).foregroundStyle(.secondary).padding(.top, 4)
             } label: { Text("来源与覆盖范围").font(.system(size: 10)).foregroundStyle(.secondary) }
+            .disclosureGroupStyle(DwellDisclosureStyle(target: "邮件来源与覆盖范围"))
         }.padding(11).stashGlassSurface(cornerRadius: 14)
     }
 
@@ -188,23 +192,19 @@ struct MailView: View {
                 .padding(.horizontal, 10).padding(.vertical, 9)
                 .stashGlassSurface(cornerRadius: 11, emphasis: true)
             HStack(spacing: 7) {
-                Picker("分类", selection: $filter.category) {
-                    Text("全部分类").tag(Optional<MailCategory>.none)
-                    ForEach(MailCategory.allCases) { Text($0.title).tag(Optional($0)) }
-                }.labelsHidden().frame(maxWidth: .infinity)
-                Picker("文件夹", selection: $filter.folderID) {
-                    Text("全部文件夹").tag(Optional<String>.none)
-                    ForEach(store.folders) { Text($0.path).tag(Optional($0.id)) }
-                }.labelsHidden().frame(maxWidth: .infinity)
+                filterMenu("分类", selection: $filter.category,
+                           choices: [("全部分类", nil)] + MailCategory.allCases.map { ($0.title, Optional($0)) })
+                    .frame(maxWidth: .infinity)
+                filterMenu("文件夹", selection: $filter.folderID,
+                           choices: [("全部文件夹", nil)] + store.folders.map { ($0.path, Optional($0.id)) })
+                    .frame(maxWidth: .infinity)
             }.font(.system(size: 10))
             HStack(spacing: 8) {
-                Toggle("仅未读", isOn: $filter.unreadOnly)
-                Toggle("含附件", isOn: $filter.attachmentsOnly)
-                Picker("优先级", selection: $filter.priority) {
-                    Text("全部优先级").tag(Optional<MailPriority>.none)
-                    ForEach(MailPriority.allCases) { Text($0.title).tag(Optional($0)) }
-                }.labelsHidden()
-            }.font(.system(size: 9)).toggleStyle(.checkbox)
+                filterFlag("仅未读", isOn: $filter.unreadOnly)
+                filterFlag("含附件", isOn: $filter.attachmentsOnly)
+                filterMenu("优先级", selection: $filter.priority,
+                           choices: [("全部优先级", nil)] + MailPriority.allCases.map { ($0.title, Optional($0)) })
+            }.font(.system(size: 9))
             let results = store.filtered(filter)
             HStack {
                 Text("\(results.count) 封").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -219,6 +219,52 @@ struct MailView: View {
             }
             if results.isEmpty { Text("没有符合条件的邮件").font(.system(size: 11)).foregroundStyle(.secondary).padding(.vertical, 18) }
         }
+    }
+
+    private func filterMenu<Value: Hashable>(_ title: String, selection: Binding<Value>,
+                                            choices: [(name: String, value: Value)]) -> some View {
+        let selectedName = choices.first { $0.value == selection.wrappedValue }?.name ?? title
+        return DwellMenu(target: "按\(title)筛选邮件") { dismiss in
+            let options = ForEach(choices.indices, id: \.self) { index in
+                let choice = choices[index]
+                let selected = choice.value == selection.wrappedValue
+                DwellButton(target: "\(title)：\(choice.name)", allowsDwell: !selected, action: {
+                    selection.wrappedValue = choice.value
+                    dismiss()
+                }) {
+                    Label(choice.name, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                        .lineLimit(2)
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .id(choice.value)
+            }
+            if choices.count > 8 {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 9) { options }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(width: 205, height: 230)
+            } else {
+                options
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(selectedName).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
+            }
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .stashGlassSurface(cornerRadius: 7)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title).accessibilityValue(selectedName)
+    }
+
+    private func filterFlag(_ title: String, isOn: Binding<Bool>) -> some View {
+        DwellButton(target: title, action: { isOn.wrappedValue.toggle() }) {
+            Label(title, systemImage: isOn.wrappedValue ? "checkmark.square.fill" : "square")
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isOn.wrappedValue ? "开启" : "关闭")
     }
 
     private func messageRow(_ item: MailItem) -> some View {
@@ -273,7 +319,9 @@ struct MailView: View {
                         }
                     }
                     if let url = item.safeWebURL {
-                        Button { NSWorkspace.shared.open(url) } label: { Label("原邮件", systemImage: "arrow.up.right.square") }
+                        DwellButton(target: "在浏览器中打开原邮件", confirmOnDwell: true, action: {
+                            NSWorkspace.shared.open(url)
+                        }) { Label("原邮件", systemImage: "arrow.up.right.square") }
                     }
                 }.font(.system(size: 10)).buttonStyle(.bordered)
                 if onAnalyze != nil {
@@ -300,10 +348,17 @@ struct MailView: View {
             TextEditor(text: $ruleText).font(.system(size: 12)).frame(height: 130)
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(.primary.opacity(0.15)))
             HStack {
-                Button("恢复默认") { ruleText = MailClassifier.defaultActionKeywords.joined(separator: "，") }
+                DwellButton(target: "恢复默认关键词", action: { ruleText = MailClassifier.defaultActionKeywords.joined(separator: "，") }) {
+                    Text("恢复默认")
+                }
                 Spacer()
-                Button("取消") { showRules = false }
-                Button("保存") { store.updateActionKeywords(ruleText); showRules = false }.keyboardShortcut(.defaultAction)
+                DwellButton(target: "取消关键词编辑", confirmOnDwell: true, action: { showRules = false }) {
+                    Text("取消")
+                }
+                DwellButton(target: "保存处理关键词", confirmOnDwell: true, action: {
+                    store.updateActionKeywords(ruleText)
+                    showRules = false
+                }) { Text("保存") }.keyboardShortcut(.defaultAction)
             }.font(.system(size: 11))
         }.padding(20).frame(width: 330)
     }

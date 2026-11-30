@@ -24,7 +24,9 @@ struct AttachmentTrayView: View {
                             Image(systemName: "eye").font(.system(size: 9)).foregroundStyle(.secondary)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("预览附件 \(item.name)")
-                    Button { store.remove(id: item.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }
+                    DwellButton(target: "移除附件 \(item.name)", confirmOnDwell: true, action: { store.remove(id: item.id) }) {
+                        Image(systemName: "xmark").font(.system(size: 9))
+                    }
                         .buttonStyle(.plain).disabled(disabled).accessibilityLabel("移除附件 \(item.name)")
                 }.padding(7).stashGlassSurface(cornerRadius: 8)
             }

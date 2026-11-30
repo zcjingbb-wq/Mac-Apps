@@ -24,7 +24,10 @@ struct ImageRecognitionView: View {
                     Text("识图")
                         .font(.system(size: 19, weight: .bold)).stashHighlightedText()
                     Spacer(minLength: 0)
-                    Button("粘贴图片", systemImage: "clipboard", action: pasteImage).disabled(busy)
+                    DwellButton(target: "从剪贴板粘贴图片", confirmOnDwell: true, action: pasteImage) {
+                        Label("粘贴图片", systemImage: "clipboard")
+                    }
+                    .disabled(busy)
                     DwellButton(target: item == nil ? "选择图片" : "更换图片", action: chooseImage) {
                         Label(item == nil ? "选择图片" : "更换图片", systemImage: "photo")
                     }
@@ -64,11 +67,11 @@ struct ImageRecognitionView: View {
                 HStack(spacing: 6) {
                     Text(item.name)
                         .font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                    Button {
+                    DwellButton(target: "移除当前图片", confirmOnDwell: true, action: {
                         store.clear()
                         copiedText = false
                         question = ""
-                    } label: {
+                    }) {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -143,9 +146,9 @@ struct ImageRecognitionView: View {
                 Text("请在偏好设置中连接当前 AI。")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
             }
-            Button("用 \(chat.provider.displayName) 解读", systemImage: "sparkles") {
+            DwellButton(target: "将图片发送至 \(chat.provider.destinationName)", confirmOnDwell: true, action: {
                 onAnalyze(item, question)
-            }
+            }) { Label("用 \(chat.provider.displayName) 解读", systemImage: "sparkles") }
             .stashGlassPrimaryButton()
             .controlSize(.small)
             .disabled(busy || chat.isGenerating || chat.authRequired)

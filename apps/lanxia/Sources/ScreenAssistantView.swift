@@ -37,15 +37,19 @@ struct ScreenAssistantView: View {
                     Text("通过系统选择器选择窗口或屏幕，截取一次画面。先预览，再确认交给当前 AI 分析。")
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineSpacing(3)
                     HStack(spacing: 12) {
-                        Button { capture.chooseContent() } label: {
+                        DwellButton(target: "选择截图来源", confirmOnDwell: true, action: capture.chooseContent) {
                             Label(capture.previewURL == nil ? "选择窗口或屏幕" : "重新选择", systemImage: "rectangle.on.rectangle")
                         }.disabled(controlsBusy)
                         Spacer(minLength: 0)
                         if captureInProgress {
-                            Button("停止") { capture.cancel() }
+                            DwellButton(target: "停止截取屏幕", confirmOnDwell: true, action: capture.cancel) {
+                                Text("停止")
+                            }
                                 .accessibilityLabel("停止截取屏幕")
                         } else if capture.previewURL != nil || capture.errorMessage != nil {
-                            Button("清除") { capture.clear() }
+                            DwellButton(target: "清除截图", confirmOnDwell: true, action: capture.clear) {
+                                Text("清除")
+                            }
                                 .disabled(isBusy).accessibilityLabel("清除截图")
                         }
                     }.font(.system(size: 11))
@@ -73,7 +77,7 @@ struct ScreenAssistantView: View {
                         Label { Text(error).textSelection(.enabled) } icon: {
                             Image(systemName: "exclamationmark.circle")
                         }.foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                        DwellButton(target: "打开屏幕录制设置", action: capture.openPrivacySettings) {
+                        DwellButton(target: "打开屏幕录制设置", confirmOnDwell: true, action: capture.openPrivacySettings) {
                             Text("打开屏幕录制设置")
                         }
                     }.font(.system(size: 10)).padding(11)
@@ -94,14 +98,14 @@ struct ScreenAssistantView: View {
                          : "点击下方按钮后，会把这张预览图和你的问题发送至 OpenAI，由 Codex 分析。")
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineSpacing(3)
 
-                    Button {
+                    DwellButton(target: "将截图内容发送至 \(provider.destinationName)", confirmOnDwell: true, action: {
                         guard !controlsBusy, let url = capture.previewURL,
                               NSImage(contentsOf: url) != nil else { return }
                         let enteredQuestion = question.trimmingCharacters(in: .whitespacesAndNewlines)
                         let prompt = enteredQuestion.isEmpty ? defaultQuestion
                             : enteredQuestion + "\n\n请只根据截图中可见的内容分析；不清楚或被遮挡的部分请明确说明。"
                         onUseCapture(url, prompt)
-                    } label: {
+                    }) {
                         Label(provider == .deepseek ? "用 DeepSeek 分析这张图" : "发送此截图给 Codex", systemImage: "arrow.up.circle")
                             .font(.system(size: 12, weight: .medium))
                             .frame(maxWidth: .infinity).padding(.vertical, 9)

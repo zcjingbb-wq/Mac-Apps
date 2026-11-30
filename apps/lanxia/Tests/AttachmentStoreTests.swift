@@ -112,6 +112,20 @@ struct AttachmentStoreTests {
         await store.add(urls: [oversized])
         try require(store.items.isEmpty && store.errorMessage?.contains("25 MiB") == true, "Size guard applies before reading sparse oversized files")
 
+        let shelfRoot = base.appendingPathComponent("shelf", isDirectory: true)
+        let indexedFolder = shelfRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: indexedFolder, withIntermediateDirectories: true)
+        let indexedFile = indexedFolder.appendingPathComponent("课程笔记.txt")
+        try Data("from the shelf".utf8).write(to: indexedFile)
+        await store.add(urls: [indexedFile], fromShelf: shelfRoot)
+        try require(store.items.first?.extractedText == "from the shelf", "Scoped shelf reads reach the indexed copy")
+        store.clear()
+        let linkedFolder = shelfRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createSymbolicLink(at: linkedFolder, withDestinationURL: source)
+        await store.add(urls: [textURL, linkedFolder.appendingPathComponent(textURL.lastPathComponent)], fromShelf: shelfRoot)
+        try require(store.items.isEmpty && store.errorMessage?.contains("位置不再有效") == true,
+                    "Shelf reads reject unrelated paths and linked UUID directories")
+
         await store.add(urls: [textURL, textURL, textURL, textURL, textURL])
         try require(store.items.count == 4 && Set(store.items.map(\.id)).count == 4, "Maximum four independently owned attachments")
         try require(store.errorMessage?.contains("超出") == true, "Skipped fifth file is reported")

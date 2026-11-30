@@ -15,7 +15,7 @@ enum StashCatApp {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let navigation = PanelNavigation()
     let shelf = ShelfStore()
     let ai = AIService()
@@ -26,10 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let screenSession = ScreenSessionAssistant()
     private var screenStopShortcut: ScreenStopShortcut?
     private var statusDropTarget: StatusDropTarget?
-    private lazy var chat = ChatCoordinator(deepseek: ai, codex: codex)
+    private lazy var chat = ChatCoordinator(deepseek: ai, codex: codex, enabledAtLaunch: true)
     private var statusItem: NSStatusItem!
     private var companionPanel: CompanionPanel!
-    private let panelSize = NSSize(width: 420, height: 560)
+    private var resizeHandle: PanelResizeHandle!
+    private var panelSize = PanelGeometry.preferredSize(from: .standard)
     private var isWaitingForCompressionToQuit = false
     private var dwellEventMonitor: Any?
     private var subscriptions = Set<AnyCancellable>()
@@ -144,7 +145,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupCompanionPanel() {
-        companionPanel = CompanionPanel(contentRect: NSRect(x: 0, y: 0, width: panelSize.width, height: panelSize.height), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let initialSize = screen.map {
+            PanelGeometry.placement(for: panelSize, under: nil, in: PanelGeometry.availableFrame(on: $0.visibleFrame)).size
+        } ?? PanelGeometry.defaultSize
+        let initialFrame = NSRect(origin: .zero, size: initialSize)
+        companionPanel = CompanionPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+        companionPanel.delegate = self
         companionPanel.title = "Wings 主面板"
         companionPanel.identifier = .lanxiaPanel
         companionPanel.isReleasedWhenClosed = false
@@ -161,12 +168,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             voiceInput: voiceInput, screenSession: screenSession,
             onClose: { [weak self] in self?.hideCompanion() },
             onToggleExpanded: { [weak self] in self?.toggleExpandedPanel() },
-            onActivateAI: { [weak self] in self?.activateAI() },
-            onDisableAI: { [weak self] in self?.disableAI() },
             onMailReminder: { [weak self] item in self?.prepareMailReminder(item) },
             onMailAnalyze: { [weak self] item in self?.analyzeMail(item) }
         )
-        companionPanel.contentView = GlassPanelHost(content: NSHostingView(rootView: content))
+        let container = NSView(frame: initialFrame)
+        let glassHost = GlassPanelHost(content: NSHostingView(rootView: content))
+        glassHost.frame = container.bounds
+        container.addSubview(glassHost)
+        resizeHandle = PanelResizeHandle(frame: NSRect(x: 7, y: 5, width: 22, height: 21))
+        resizeHandle.autoresizingMask = [.maxXMargin, .maxYMargin]
+        resizeHandle.onDrag = { [weak self] frame, delta in self?.resizeCompanion(from: frame, by: delta) }
+        resizeHandle.onFinish = { [weak self] in self?.rememberPanelSize() }
+        container.addSubview(resizeHandle)
+        companionPanel.contentView = container
     }
 
     private func setupStatusItem() {
@@ -176,6 +190,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.imagePosition = .imageOnly
         let target = StatusDropTarget(frame: button.bounds)
         target.autoresizingMask = [.width, .height]
+        target.hoverDelay = { [weak self] in
+            guard let self, !self.companionPanel.isVisible, NSApp.modalWindow == nil else { return nil }
+            return DwellPreferences.activeDelay()
+        }
         target.onClick = { [weak self] in self?.togglePopover() }
         target.onHover = { [weak self] in
             guard let self, !self.companionPanel.isVisible, NSApp.modalWindow == nil else { return }
@@ -191,25 +209,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateScreenIndicator()
     }
 
-    private func activateAI() {
-        chat.setEnabled(true)
-        Task { await chat.startIfNeeded() }
-        showCompanion(page: .chat, focus: true)
-    }
-
-    private func disableAI() {
-        stopAllScreenAccess()
-        voiceInput.cancel()
-        chat.setEnabled(false)
-        showShelfHome()
-    }
-
     private func showShelfHome() {
         showCompanion(page: .home, focus: true)
     }
 
     private func showCompanion(page: CompanionPage, focus: Bool) {
-        guard chat.isEnabled || (page != .chat && page != .screen) else { showShelfHome(); return }
+        guard chat.isEnabled || (page != .chat && page != .screen && page != .image) else { showShelfHome(); return }
         guard companionPanel.attachedSheet == nil else { return }
         navigation.page = page
         if !companionPanel.isVisible { revealCompanion(focus: focus) }
@@ -217,6 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private func revealCompanion(focus: Bool) {
         positionCompanion()
+        companionPanel.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
         companionPanel.orderFrontRegardless()
         if focus && !companionPanel.isKeyWindow { companionPanel.makeKey() }
     }
@@ -293,21 +299,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func positionCompanion(animate: Bool = false) {
-        let button = statusItem.button
+        let button = statusItem?.button
         let anchor = button.flatMap { button in
             button.window?.convertToScreen(button.convert(button.bounds, to: nil))
         }
-        guard let screen = button?.window?.screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame.insetBy(dx: 8, dy: 8)
-        if navigation.isExpanded {
-            companionPanel.setFrame(visible, display: true, animate: animate)
-            return
-        }
-        let size = NSSize(width: min(panelSize.width, visible.width), height: min(panelSize.height, visible.height))
-        let left = min(max((anchor?.midX ?? visible.midX) - size.width / 2, visible.minX), visible.maxX - size.width)
-        let top = min(visible.maxY, (anchor?.minY ?? visible.maxY) - 6)
-        let frame = NSRect(x: left, y: max(visible.minY, top - size.height), width: size.width, height: size.height)
+        guard let screen = button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let visible = PanelGeometry.availableFrame(on: screen.visibleFrame)
+        let expanded = navigation.isExpanded
+        let frame = expanded ? visible : PanelGeometry.placement(for: panelSize, under: anchor, in: visible)
+        resizeHandle.isHidden = expanded
+        companionPanel.minSize = .zero
+        companionPanel.maxSize = visible.size
+        companionPanel.minSize = expanded ? visible.size : PanelGeometry.minimumSize(in: visible)
         companionPanel.setFrame(frame, display: true, animate: animate)
+    }
+
+    private func resizeCompanion(from initialFrame: NSRect, by delta: NSPoint) {
+        guard !navigation.isExpanded, companionPanel.attachedSheet == nil,
+              let screen = companionPanel.screen else { return }
+        let visible = PanelGeometry.availableFrame(on: screen.visibleFrame)
+        let frame = PanelGeometry.resizeFromBottomLeft(initialFrame, by: delta, in: visible)
+        companionPanel.setFrame(frame, display: true)
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === companionPanel else { return }
+        rememberPanelSize()
+    }
+
+    private func rememberPanelSize() {
+        guard !navigation.isExpanded, let screen = companionPanel.screen else { return }
+        let visible = PanelGeometry.availableFrame(on: screen.visibleFrame)
+        let frame = PanelGeometry.clampedFrame(companionPanel.frame, in: visible)
+        if frame != companionPanel.frame { companionPanel.setFrame(frame, display: true) }
+        panelSize = frame.size
+        PanelGeometry.storePreferredSize(panelSize, in: .standard)
     }
 
     @objc private func screenLayoutChanged() {
@@ -327,7 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func showCompression() { showCompanion(page: .files, focus: true) }
     @objc private func showAbout() {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.3"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.0"
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Wings", .applicationVersion: version, .credits: NSAttributedString(string: "菜单栏文件中转站 · DeepSeek Harness\n日程提醒 · ZIP 文件压缩 · Outlook 邮件")])
     }
 }

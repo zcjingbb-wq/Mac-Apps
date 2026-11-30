@@ -68,7 +68,8 @@ private let panelCornerRadius: CGFloat = 24
         let view: NSView
         if #available(macOS 26.0, *), next == .glass {
             let glass = NSGlassEffectView(frame: bounds)
-            glass.style = .clear
+            // Regular glass adapts to the desktop beneath long-form content.
+            glass.style = .regular
             glass.cornerRadius = panelCornerRadius
             view = glass
         } else if next == .material {
@@ -128,7 +129,7 @@ extension View {
         modifier(StashGlassSurface(cornerRadius: cornerRadius, emphasis: emphasis))
     }
 
-    /// A quiet highlight over the native backdrop, never an opaque second fill.
+    /// A quiet highlight over the native backdrop.
     func stashGlassPanelEdge(cornerRadius: CGFloat = panelCornerRadius) -> some View {
         modifier(StashGlassPanelEdge(cornerRadius: cornerRadius))
     }
@@ -164,9 +165,11 @@ private struct StashGlassSurface: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
 
-    private var fillOpacity: Double {
-        if colorScheme == .dark { return emphasis ? 0.32 : 0.18 }
-        return emphasis ? 0.38 : 0.23
+    private var translucentFill: Color {
+        if colorScheme == .dark {
+            return .white.opacity(emphasis ? 0.11 : 0.06)
+        }
+        return .white.opacity(emphasis ? 0.32 : 0.17)
     }
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -174,10 +177,14 @@ private struct StashGlassSurface: ViewModifier {
         if reduceTransparency || contrast == .increased {
             content
                 .background(Color(nsColor: .windowBackgroundColor), in: shape)
-                .overlay(shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.18), lineWidth: 1))
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.18), lineWidth: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         } else {
             content
-                .background(Color(nsColor: .windowBackgroundColor).opacity(fillOpacity), in: shape)
+                .background(translucentFill, in: shape)
                 .overlay {
                     shape.strokeBorder(
                         LinearGradient(stops: [
@@ -201,6 +208,7 @@ private struct StashGlassPanelEdge: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     private var usesSolidSurface: Bool { reduceTransparency || contrast == .increased }
+    private var isDark: Bool { colorScheme == .dark }
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -208,20 +216,17 @@ private struct StashGlassPanelEdge: ViewModifier {
             .background {
                 if !usesSolidSurface {
                     ZStack {
-                        if #available(macOS 26.0, *) {
-                            // Clear glass exposes more of the desktop. The scheme-matched
-                            // backing keeps labels legible across varied wallpapers.
-                            shape.fill(Color(nsColor: .windowBackgroundColor)
-                                .opacity(colorScheme == .dark ? 0.66 : 0.74))
-                        }
-                        GeometryReader { geometry in
-                            shape.fill(RadialGradient(
-                                colors: [Color(red: 0.83, green: 0.95, blue: 1)
-                                    .opacity(colorScheme == .dark ? 0.07 : 0.15), .clear],
-                                center: .topLeading, startRadius: 0,
-                                endRadius: min(geometry.size.width * 0.77, 360)
-                            ))
-                        }
+                        shape.fill(EllipticalGradient(
+                            colors: [Color(red: 0.82, green: 0.93, blue: 1)
+                                .opacity(isDark ? 0.14 : 0.22), .clear],
+                            center: UnitPoint(x: 0.18, y: 0), endRadiusFraction: 0.66
+                        ))
+                        shape.fill(LinearGradient(stops: [
+                            .init(color: .white.opacity(isDark ? 0.075 : 0.15), location: 0),
+                            .init(color: .clear, location: 0.25),
+                            .init(color: .clear, location: 0.83),
+                            .init(color: .black.opacity(isDark ? 0.08 : 0.022), location: 1)
+                        ], startPoint: .top, endPoint: .bottom))
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -236,11 +241,11 @@ private struct StashGlassPanelEdge: ViewModifier {
                         .accessibilityHidden(true)
                 } else {
                     shape.strokeBorder(LinearGradient(stops: [
-                        .init(color: .white.opacity(colorScheme == .dark ? 0.63 : 0.95), location: 0),
-                        .init(color: .white.opacity(colorScheme == .dark ? 0.18 : 0.46), location: 0.28),
-                        .init(color: .primary.opacity(colorScheme == .dark ? 0.09 : 0.15), location: 0.71),
-                        .init(color: .white.opacity(colorScheme == .dark ? 0.32 : 0.64), location: 1)
-                    ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                        .init(color: .white.opacity(isDark ? 0.58 : 0.87), location: 0),
+                        .init(color: .white.opacity(isDark ? 0.31 : 0.56), location: 0.18),
+                        .init(color: .primary.opacity(isDark ? 0.14 : 0.22), location: 0.65),
+                        .init(color: .white.opacity(isDark ? 0.36 : 0.67), location: 1)
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.9)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

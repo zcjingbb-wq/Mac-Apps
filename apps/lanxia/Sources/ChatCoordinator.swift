@@ -15,18 +15,20 @@ final class ChatCoordinator: ObservableObject {
     let deepseek: AIService
     let codex: CodexService
     @Published private(set) var provider: ChatProvider
-    @Published private(set) var isEnabled = false
+    @Published private(set) var isEnabled: Bool
     private var subscriptions = Set<AnyCancellable>()
     private var activeSend: UUID?
     private let defaults: UserDefaults
     private static let providerPreference = "onlineAIProvider"
     var onProviderSwitch: (() -> Void)?
 
-    init(deepseek: AIService, codex: CodexService, defaults: UserDefaults = .standard) {
+    init(deepseek: AIService, codex: CodexService, defaults: UserDefaults = .standard, enabledAtLaunch: Bool = false) {
         self.deepseek = deepseek
         self.codex = codex
         self.defaults = defaults
+        isEnabled = enabledAtLaunch
         provider = defaults.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:)) ?? .deepseek
+        if enabledAtLaunch && provider == .codex { codex.setUsageMonitoring(true) }
         deepseek.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         codex.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
     }

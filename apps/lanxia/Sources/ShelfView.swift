@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct ShelfView: View {
     @ObservedObject var store: ShelfStore
     @ObservedObject private var compressor = ArchiveService.shared
-    var onAnalyze: ((URL) -> Void)? = nil
+    var onAnalyze: ((ShelfItem) -> Void)? = nil
     @State private var isDropTarget = false
     @State private var query = ""
     @State private var confirmClear = false
@@ -180,7 +180,9 @@ struct ShelfView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if compressor.isCompressing {
-                    Button("取消") { compressor.cancel() }
+                    DwellButton(target: "取消文件压缩", confirmOnDwell: true, action: compressor.cancel) {
+                        Text("取消")
+                    }
                         .buttonStyle(.plain)
                         .font(.system(size: 11, weight: .semibold))
                         .accessibilityLabel("取消文件压缩")
@@ -197,15 +199,15 @@ struct ShelfView: View {
                     .font(.system(size: 10)).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
                 HStack(spacing: 14) {
-                    DwellButton(target: "在访达中显示 ZIP 压缩包", action: {
+                    DwellButton(target: "在访达中显示 ZIP 压缩包", confirmOnDwell: true, action: {
                         NSWorkspace.shared.activateFileViewerSelecting([output])
                     }) {
                         Label("在访达中显示", systemImage: "folder")
                     }
                     .accessibilityLabel("在访达中显示 ZIP 压缩包")
-                    Button("加入暂存站", systemImage: "tray.and.arrow.down") {
+                    DwellButton(target: "将 ZIP 压缩包加入暂存站", confirmOnDwell: true, action: {
                         Task { await store.importURLs([output]) }
-                    }
+                    }) { Label("加入暂存站", systemImage: "tray.and.arrow.down") }
                     .accessibilityLabel("将 ZIP 压缩包加入暂存站")
                     .disabled(store.isImporting)
                 }
@@ -298,9 +300,11 @@ struct ShelfView: View {
 private struct ShelfItemRow: View {
     let item: ShelfItem
     @ObservedObject var store: ShelfStore
-    var onAnalyze: ((URL) -> Void)? = nil
+    var onAnalyze: ((ShelfItem) -> Void)? = nil
     let onCompress: () -> Void
     let fileActionsUnavailable: Bool
+
+    private var canAnalyze: Bool { onAnalyze != nil && !item.isDirectory }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -323,34 +327,62 @@ private struct ShelfItemRow: View {
                 Image(systemName: "doc.on.doc").font(.system(size: 12))
             }
             .buttonStyle(.plain).foregroundStyle(.secondary).help("复制文件，随后可粘贴")
-            DwellButton(target: "在访达中显示「\(item.name)」", action: { store.reveal(item) }) {
+            DwellButton(target: "在访达中显示「\(item.name)」", confirmOnDwell: true, action: { store.reveal(item) }) {
                 Image(systemName: "arrow.up.right.square").font(.system(size: 12))
             }
             .buttonStyle(.plain).foregroundStyle(.secondary).help("在访达中显示")
+            DwellMenu(target: "「\(item.name)」的更多操作") { dismiss in
+                if canAnalyze {
+                    DwellButton(target: "读取给 AI", action: { dismiss(); attachForAnalysis() }) {
+                        Label("读取给 AI", systemImage: "doc.text.magnifyingglass")
+                    }
+                }
+                DwellButton(target: "打开「\(item.name)」", confirmOnDwell: true, action: { dismiss(); openFile() }) {
+                    Label("打开", systemImage: "arrow.up.forward.app")
+                }
+                DwellButton(target: "移除暂存副本「\(item.name)」", confirmOnDwell: true, action: { dismiss(); removeCopy() }) {
+                    Label("移除暂存副本", systemImage: "trash").foregroundStyle(.red)
+                }
+                .disabled(fileActionsUnavailable)
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.system(size: 12))
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary).help("更多文件操作")
+            .accessibilityLabel("「\(item.name)」的更多操作")
         }
         .padding(.horizontal, 10).padding(.vertical, 9)
         .stashGlassSurface(cornerRadius: 9)
         .contentShape(RoundedRectangle(cornerRadius: 9))
-        .onTapGesture(count: 2) { NSWorkspace.shared.open(store.url(for: item)) }
+        .onTapGesture(count: 2, perform: openFile)
         .onDrag {
             NSItemProvider(contentsOf: store.url(for: item)) ?? NSItemProvider(object: store.url(for: item) as NSURL)
         }
         .contextMenu {
-            if let onAnalyze, !item.isDirectory {
-                Button("读取给 AI", systemImage: "doc.text.magnifyingglass") { onAnalyze(store.url(for: item)) }
+            if canAnalyze {
+                Button("读取给 AI", systemImage: "doc.text.magnifyingglass", action: attachForAnalysis)
                 Divider()
             }
-            Button("打开", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(store.url(for: item)) }
+            Button("打开", systemImage: "arrow.up.forward.app", action: openFile)
             Button("复制文件", systemImage: "doc.on.doc") { store.copy(item) }
             Button("在访达中显示", systemImage: "folder") { store.reveal(item) }
             Button("压缩为 ZIP…", systemImage: "archivebox", action: onCompress)
                 .disabled(fileActionsUnavailable)
             Divider()
-            Button("移除暂存副本", systemImage: "trash", role: .destructive) {
-                if !fileActionsUnavailable { store.remove(item) }
-            }
+            Button("移除暂存副本", systemImage: "trash", role: .destructive, action: removeCopy)
             .disabled(fileActionsUnavailable)
         }
         .help("可拖出到其他应用 · 双击打开")
+    }
+
+    private func attachForAnalysis() {
+        onAnalyze?(item)
+    }
+
+    private func openFile() {
+        NSWorkspace.shared.open(store.url(for: item))
+    }
+
+    private func removeCopy() {
+        if !fileActionsUnavailable { store.remove(item) }
     }
 }

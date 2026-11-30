@@ -13,11 +13,10 @@ struct CompanionView: View {
     @ObservedObject var screenSession: ScreenSessionAssistant
     let onClose: () -> Void
     let onToggleExpanded: () -> Void
-    let onActivateAI: () -> Void
-    let onDisableAI: () -> Void
     let onMailReminder: (MailItem) -> Void
     let onMailAnalyze: (MailItem) -> Void
-    @AppStorage("dwellToOpenEnabled") private var dwellToOpenEnabled = true
+    @AppStorage(DwellPreferences.enabledKey) private var dwellToOpenEnabled = true
+    @AppStorage(DwellPreferences.secondsKey) private var dwellOpenSeconds = DwellPreferences.defaultSeconds
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var dwellPreview = DwellPreview()
     @Namespace private var tabSelection
@@ -26,6 +25,8 @@ struct CompanionView: View {
         get { navigation.page }
         nonmutating set { navigation.page = newValue }
     }
+    private var navigationPage: CompanionPage { page == .image ? .chat : page }
+
     @State private var screenMode = "session"
     @State private var input = ""
     @State private var signingIn = false
@@ -36,27 +37,41 @@ struct CompanionView: View {
     @StateObject private var screenCapture = ScreenCaptureService()
     @StateObject private var screenQuestion = ScreenQuestionService()
     @State private var attachmentError: String?
+    @State private var isPreparingSubmission = false
+    @State private var showShelfPicker = false
     @FocusState private var inputFocused: Bool
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider().opacity(0.22).padding(.horizontal, 16)
-            ZStack {
-                VStack(spacing: 0) {
-                    if chat.isEnabled, page != .home, page != .settings { providerBar.padding(.top, 7) }
-                    pageContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if page == .screen && chat.authRequired { connectionNotice }
-                    if page == .chat && chat.isEnabled {
-                        connectionNotice
-                        composer
+        GeometryReader { geometry in
+            let showsSidebar = geometry.size.width >= 640
+            VStack(spacing: 0) {
+                header(compact: !showsSidebar)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Divider().opacity(0.22).padding(.horizontal, 16)
+                GeometryReader { viewport in
+                    HStack(spacing: 0) {
+                        if showsSidebar {
+                            navigationBar(vertical: true)
+                                .frame(width: 142)
+                                .padding(.leading, 12)
+                                .padding(.vertical, 12)
+                                .padding(.bottom, 8)
+                        }
+                        activePage(height: viewport.size.height)
+                            .padding(.leading, showsSidebar ? 8 : 0)
                     }
+                    .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
+                    .clipped()
                 }
-                .id(page)
-                .transition(pageTransition)
+                if !showsSidebar {
+                    navigationBar(vertical: false)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
+                }
             }
-            .clipped()
-            tabBar
+            .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .environment(\.dwellPreview, dwellPreview)
         .overlay(alignment: .top) {
@@ -73,10 +88,11 @@ struct CompanionView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: dwellPreview.target)
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: page)
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.84), value: page)
         .stashGlassPanelEdge()
         .tint(CatTheme.teal)
         .environment(\.dwellToOpenEnabled, dwellToOpenEnabled)
+        .environment(\.dwellOpenSeconds, DwellPreferences.clamp(dwellOpenSeconds))
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             attachments.clear(); recognizedImage.clear(); screenCapture.cancel(); screenQuestion.cancel()
         }
@@ -94,10 +110,12 @@ struct CompanionView: View {
         .onChange(of: chat.isEnabled) { _, enabled in
             if !enabled {
                 screenCapture.cancel(); screenQuestion.cancel()
-                if page == .chat || page == .screen { page = .files }
             }
         }
-        .onChange(of: page) { _, newPage in
+        .onChange(of: page, initial: true) { oldPage, newPage in
+            if newPage.usesAI && (oldPage == newPage || !oldPage.usesAI) {
+                Task { await chat.startIfNeeded() }
+            }
             if newPage != .chat { voiceInput.cancel() }
             if newPage != .screen {
                 screenCapture.cancel()
@@ -108,6 +126,11 @@ struct CompanionView: View {
             voiceInput.cancel(); screenCapture.cancel()
             if screenQuestion.isPreparing { screenQuestion.cancel() }
         }
+        .sheet(isPresented: $showShelfPicker) {
+            ShelfAttachmentPicker(shelf: shelf,
+                                  availableSlots: AttachmentStore.maximumAttachments - attachments.items.count,
+                                  onChoose: addShelfFiles)
+        }
         .confirmationDialog("清空当前 AI 的对话？", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("清空对话", role: .destructive) { chat.clearConversation() }
             Button("取消", role: .cancel) { }
@@ -116,22 +139,44 @@ struct CompanionView: View {
         }
     }
 
+    private func activePage(height: CGFloat) -> some View {
+        ZStack {
+            VStack(spacing: 0) {
+                if navigationPage != .home, navigationPage != .settings { providerBar.padding(.top, 7) }
+                if navigationPage == .chat { aiWorkspaceTabs }
+                pageContent(height: height).frame(maxWidth: .infinity, maxHeight: .infinity)
+                if page == .screen && chat.authRequired { connectionNotice }
+                if page == .chat {
+                    connectionNotice
+                    composer
+                }
+            }
+            .id(navigationPage)
+            .transition(pageTransition)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
     private var pageTransition: AnyTransition {
         if reduceMotion { return .identity }
         return .asymmetric(
-            insertion: .offset(x: 20).combined(with: .scale(scale: 0.985)).combined(with: .opacity),
-            removal: .offset(x: -12).combined(with: .opacity)
+            insertion: .offset(x: 28).combined(with: .scale(scale: 0.98, anchor: .leading)).combined(with: .opacity),
+            removal: .offset(x: -18).combined(with: .scale(scale: 0.985, anchor: .trailing)).combined(with: .opacity)
         )
     }
 
-    @ViewBuilder private var pageContent: some View {
+    @ViewBuilder private func pageContent(height: CGFloat) -> some View {
         switch page {
         case .home:
-            MenuShelfView(shelf: shelf, chat: chat, screenSession: screenSession,
-                          onActivateAI: onActivateAI, onDisableAI: onDisableAI,
-                          onOpenChat: { page = .chat })
+            ScrollView {
+                MenuShelfView(shelf: shelf, chat: chat, screenSession: screenSession,
+                              onOpenChat: { page = .chat }, onAnalyze: { addShelfFiles([$0.id]) })
+                    .frame(minHeight: height, alignment: .top)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         case .settings:
-            CompanionSettingsView(chat: chat, voiceInput: voiceInput, onDisableAI: onDisableAI)
+            CompanionSettingsView(chat: chat, voiceInput: voiceInput)
         case .chat: conversation
         case .image:
             ImageRecognitionView(store: recognizedImage, chat: chat, isSending: isSendingImageQuestion,
@@ -149,7 +194,7 @@ struct CompanionView: View {
                         HStack {
                             Text("持续会话正在使用屏幕共享，停止后可单次截图。")
                                 .font(.system(size: 10)).foregroundStyle(.secondary)
-                            Button("停止持续会话") { screenSession.stop() }.font(.system(size: 10))
+                            DwellButton(target: "停止持续会话", action: { screenSession.stop() }) { Text("停止持续会话") }.font(.system(size: 10))
                         }.padding(.horizontal, 14).padding(.top, 8)
                     }
                     ScreenAssistantView(capture: screenCapture, provider: chat.provider,
@@ -166,8 +211,8 @@ struct CompanionView: View {
         case .files:
             ScrollView {
                 VStack(spacing: 0) {
-                    if chat.isEnabled { fileAccessActions }
-                    ShelfView(store: shelf, onAnalyze: chat.isEnabled ? { url in addAttachments([url]) } : nil).frame(minHeight: 385)
+                    fileAccessActions
+                    ShelfView(store: shelf, onAnalyze: { addShelfFiles([$0.id]) }).frame(minHeight: 385)
                 }
             }
         case .reminders: ReminderView(store: reminders)
@@ -178,6 +223,32 @@ struct CompanionView: View {
         }
     }
 
+    private var aiWorkspaceTabs: some View {
+        HStack(spacing: 3) {
+            aiWorkspaceTab("聊天", icon: "bubble.left.and.bubble.right", destination: .chat)
+            aiWorkspaceTab("识图", icon: "camera.viewfinder", destination: .image)
+        }
+        .padding(3)
+        .stashGlassSurface(cornerRadius: 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("AI 工作区")
+    }
+
+    private func aiWorkspaceTab(_ title: String, icon: String, destination: CompanionPage) -> some View {
+        let isSelected = page == destination
+        return DwellButton(target: title, allowsDwell: !isSelected, action: { page = destination }) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(.primary.opacity(isSelected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
     private func screenModeButton(_ title: String, mode: String) -> some View {
         DwellButton(target: title, allowsDwell: screenMode != mode, action: { screenMode = mode }) {
             Text(title).font(.system(size: 11)).padding(.horizontal, 10).padding(.vertical, 5)
@@ -186,7 +257,7 @@ struct CompanionView: View {
             .accessibilityAddTraits(screenMode == mode ? .isSelected : [])
     }
 
-    private var header: some View {
+    private func header(compact: Bool) -> some View {
         HStack(spacing: 9) {
             DwellButton(target: "首页", allowsDwell: page != .home, action: { page = .home }) {
                 Image(systemName: "chevron.left")
@@ -200,17 +271,17 @@ struct CompanionView: View {
             Text("Wings")
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .stashHighlightedText()
-            Text(page.title)
+            Text(navigationPage.title)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 7).padding(.vertical, 4)
                 .background(.primary.opacity(0.045), in: Capsule())
             Spacer(minLength: 2)
             if screenSession.capture.isRunning || screenSession.capture.isSelecting {
-                Button { screenSession.stop() } label: { Image(systemName: "stop.circle.fill") }
+                DwellButton(target: "停止屏幕会话", action: { screenSession.stop() }) { Image(systemName: "stop.circle.fill") }
                     .help("屏幕会话进行中，点击停止").accessibilityLabel("停止屏幕会话")
             }
-            if chat.isEnabled {
+            if compact {
                 DwellButton(target: "屏幕助手", allowsDwell: page != .screen, action: { page = .screen }) { Image(systemName: "viewfinder") }
                     .help("选择屏幕内容，预览后向 AI 提问").accessibilityLabel("屏幕助手")
             }
@@ -220,7 +291,7 @@ struct CompanionView: View {
             DwellButton(target: sizeAction, action: onToggleExpanded) {
                 Image(systemName: navigation.isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
             }.help(sizeAction).accessibilityLabel(sizeAction)
-            Button(action: onClose) { Image(systemName: "xmark") }
+            DwellButton(target: "收起面板", action: onClose) { Image(systemName: "xmark") }
                 .help("收起面板").accessibilityLabel("收起面板")
         }
         .buttonStyle(.plain)
@@ -233,10 +304,10 @@ struct CompanionView: View {
         HStack(spacing: 5) {
             DwellMenu(target: "选择 AI 提供方") { dismiss in
                 ForEach(ChatProvider.allCases) { provider in
-                    Button {
+                    DwellButton(target: "切换至 \(provider.displayName)", allowsDwell: chat.provider != provider, confirmOnDwell: chat.isGenerating, action: {
                         dismiss()
                         chat.switchProvider(provider)
-                    } label: {
+                    }) {
                         if provider == chat.provider {
                             Label(provider.displayName, systemImage: "checkmark")
                         } else { Text(provider.displayName) }
@@ -244,7 +315,7 @@ struct CompanionView: View {
                 }
                 if chat.provider == .codex {
                     Divider()
-                    Button("刷新 Codex 额度") { dismiss(); Task { await chat.codex.refreshUsage() } }
+                    DwellButton(target: "刷新 Codex 额度", action: { dismiss(); Task { await chat.codex.refreshUsage() } }) { Text("刷新 Codex 额度") }
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -261,7 +332,7 @@ struct CompanionView: View {
             .help("在 DeepSeek Harness 与 OpenAI Codex 之间切换")
             .accessibilityLabel("\(chat.provider.displayName)，切换 AI")
             if chat.provider == .codex {
-                Button { Task { await chat.codex.refreshUsage() } } label: {
+                DwellButton(target: "刷新 Codex 额度", action: { Task { await chat.codex.refreshUsage() } }) {
                     Text(chat.codex.usageCompactText)
                         .font(.system(size: 9, weight: .semibold)).monospacedDigit()
                         .stashHighlightedText()
@@ -351,10 +422,10 @@ struct CompanionView: View {
                     Text(signingIn ? "等待浏览器完成登录…" : "使用你自己的 OpenAI 账号")
                         .font(.system(size: 9)).foregroundStyle(.secondary)
                     Spacer(minLength: 3)
-                    Button(signingIn ? "登录中…" : "登录 OpenAI") {
+                    DwellButton(target: "登录 OpenAI", confirmOnDwell: true, action: {
                         signingIn = true
                         Task { await chat.signIn(); signingIn = false }
-                    }.font(.system(size: 10, weight: .medium)).disabled(signingIn)
+                    }) { Text(signingIn ? "登录中…" : "登录 OpenAI") }.font(.system(size: 10, weight: .medium)).disabled(signingIn)
                 }
             }.padding(10).stashGlassSurface(cornerRadius: 12)
                 .padding(.horizontal, 14).padding(.top, 5)
@@ -363,7 +434,7 @@ struct CompanionView: View {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
                 Text(error).textSelection(.enabled).lineLimit(3)
                 Spacer(minLength: 2)
-                Button("重试") { Task { await chat.startIfNeeded() } }
+                DwellButton(target: "重试连接", action: { Task { await chat.startIfNeeded() } }) { Text("重试") }
             }.font(.system(size: 10)).padding(10)
                 .background(.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                 .padding(.horizontal, 14).padding(.top, 5)
@@ -380,37 +451,42 @@ struct CompanionView: View {
         VStack(alignment: .leading, spacing: 6) {
             voiceInputNotice
             if !attachments.items.isEmpty {
-                AttachmentTrayView(store: attachments, disabled: chat.isGenerating || voiceInputActive)
+                AttachmentTrayView(store: attachments, disabled: chat.isGenerating || voiceInputActive || isPreparingSubmission)
                 Text(chat.provider == .deepseek
                      ? "发送时会把最多 4000 字附件摘录发送至 DeepSeek。图片仅发送识别文字和基础标签。"
                      : "发送时会把所选图片与最多 16000 字附件摘录发送至 OpenAI。")
                     .font(.system(size: 8)).foregroundStyle(.secondary).lineSpacing(2)
             }
-            if attachments.isLoading {
-                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("正在读取附件…").font(.system(size: 9)); Spacer() }
+            if attachments.isLoading || (isPreparingSubmission && !chat.isGenerating) {
+                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("正在准备本次请求…").font(.system(size: 9)); Spacer() }
             }
             if let error = attachmentError ?? attachments.errorMessage {
                 HStack(alignment: .top) {
                     Text(error).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(3)
                     Spacer(minLength: 0)
-                    Button { attachmentError = nil; attachments.errorMessage = nil } label: { Image(systemName: "xmark") }
+                    DwellButton(target: "关闭附件提示", action: { attachmentError = nil; attachments.errorMessage = nil }) { Image(systemName: "xmark") }
                         .buttonStyle(.plain).font(.system(size: 8)).accessibilityLabel("关闭附件提示")
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
                 DwellMenu(target: "添加附件") { dismiss in
                     DwellButton(target: "读取文件", action: { dismiss(); chooseAttachments(imagesOnly: false) }) { Text("读取文件…") }
-                    DwellButton(target: "识别图片", action: { dismiss(); chooseAttachments(imagesOnly: true) }) { Text("识别图片…") }
+                    DwellButton(target: "添加图片", action: { dismiss(); chooseAttachments(imagesOnly: true) }) { Text("添加图片…") }
                     DwellButton(target: "读取屏幕", action: { dismiss(); page = .screen }) { Text("读取屏幕…") }
                 } label: { Image(systemName: "paperclip").font(.system(size: 13)).frame(width: 22, height: 29) }
-                    .buttonStyle(.plain).fixedSize().disabled(chat.isGenerating || attachments.isLoading || attachments.items.count >= 4 || voiceInputActive)
-                    .help("读取文件或识别图片").accessibilityLabel("添加文件或图片附件")
+                    .buttonStyle(.plain).fixedSize().disabled(!canAddAttachments)
+                    .help("添加文件或图片附件").accessibilityLabel("添加文件或图片附件")
+                DwellButton(target: "引用中转站文件", action: { showShelfPicker = true }) {
+                    Image(systemName: "tray.full").font(.system(size: 13)).frame(width: 22, height: 29)
+                }
+                .buttonStyle(.plain).fixedSize().disabled(!canAddAttachments)
+                .accessibilityLabel("引用中转站文件").help("引用中转站文件")
                 TextField(chat.authRequired ? "请先配置 \(chat.provider.destinationName)…" : "输入问题…", text: $input, axis: .vertical)
                     .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1...4)
                     .focused($inputFocused).onSubmit { submitInput() }
                     .padding(.vertical, 7)
                     .disabled(voiceInputActive)
-                Button(action: toggleVoiceInput) {
+                DwellButton(target: voiceInputActive ? "结束语音输入" : "开始语音输入", confirmOnDwell: !voiceInputActive, action: toggleVoiceInput) {
                     Group {
                         if voiceInput.isPreparing || voiceInput.isFinishing { ProgressView().controlSize(.mini) }
                         else { Image(systemName: voiceInput.isRecording ? "stop.circle.fill" : "mic") }
@@ -418,17 +494,17 @@ struct CompanionView: View {
                     .font(.system(size: 14)).frame(width: 26, height: 29)
                     .foregroundStyle(voiceInputActive ? Color.orange : Color.secondary)
                 }.buttonStyle(.plain)
-                    .disabled(!voiceInputActive && (chat.isGenerating || chat.authRequired || attachments.isLoading))
+                    .disabled(!voiceInputActive && (chat.isGenerating || chat.authRequired || attachments.isLoading || isPreparingSubmission))
                     .help(voiceInputActive ? (voiceInput.isRecording ? "结束语音输入" : "取消语音输入") : "点击说话，识别后可编辑")
                     .accessibilityLabel(voiceInputActive ? (voiceInput.isRecording ? "结束语音输入" : "取消语音输入") : "开始语音输入")
                 if chat.isGenerating {
-                    Button { chat.stopGeneration() } label: {
+                    DwellButton(target: "停止生成", action: { chat.stopGeneration() }) {
                         Image(systemName: "stop.fill").font(.system(size: 12))
                             .frame(width: 29, height: 29)
                             .stashGlassSurface(cornerRadius: 10)
                     }.buttonStyle(.plain).help("停止生成").accessibilityLabel("停止生成")
                 } else {
-                    Button(action: submitInput) {
+                    DwellButton(target: "发送消息至 \(chat.provider.destinationName)", confirmOnDwell: true, action: submitInput) {
                         Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
                             .foregroundStyle(CatTheme.onAccent).frame(width: 29, height: 29)
                             .background(CatTheme.teal, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -438,7 +514,7 @@ struct CompanionView: View {
                                     .allowsHitTesting(false)
                             }
                     }.buttonStyle(.plain).accessibilityLabel("发送消息")
-                        .disabled((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.items.isEmpty) || chat.authRequired || attachments.isLoading || voiceInputActive)
+                        .disabled((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.items.isEmpty) || chat.authRequired || attachments.isLoading || voiceInputActive || isPreparingSubmission)
                 }
             }.padding(9).stashGlassSurface(cornerRadius: 18, emphasis: true)
                 .overlay {
@@ -446,7 +522,7 @@ struct CompanionView: View {
                         .strokeBorder(Color.primary.opacity(inputFocused ? 0.25 : 0), lineWidth: 1)
                         .allowsHitTesting(false)
                 }
-            Text(voiceInputActive ? (voiceInput.isRecording ? "正在听你说话，点击麦克风结束" : voiceInput.statusText) : "Enter 发送 · 内容将发送至 \(chat.provider.destinationName)")
+            Text(voiceInputActive ? (voiceInput.isRecording ? "正在听你说话，点击麦克风结束" : voiceInput.statusText) : "Enter 发送至 \(chat.provider.destinationName) · @文件名引用中转站文件")
                 .font(.system(size: 9)).foregroundStyle(.secondary)
         }.padding(.horizontal, 14).padding(.top, 9).padding(.bottom, 10)
         .dropDestination(for: URL.self) { urls, _ in
@@ -466,7 +542,7 @@ struct CompanionView: View {
                     Image(systemName: voiceInput.isRecording ? "waveform" : "mic")
                     Text(voiceInput.statusText).lineLimit(2)
                     Spacer(minLength: 2)
-                    Button("取消") { voiceInput.cancel() }.buttonStyle(.plain)
+                    DwellButton(target: "取消语音输入", action: { voiceInput.cancel() }) { Text("取消") }.buttonStyle(.plain)
                         .accessibilityLabel("取消语音输入")
                 }.font(.system(size: 10)).foregroundStyle(.secondary)
                 if !voiceInput.transcript.isEmpty {
@@ -485,7 +561,7 @@ struct CompanionView: View {
                 Image(systemName: "mic.slash").foregroundStyle(.orange)
                 Text(error).textSelection(.enabled).lineLimit(4)
                 Spacer(minLength: 0)
-                Button { voiceInput.clearError() } label: { Image(systemName: "xmark") }
+                DwellButton(target: "关闭语音输入提示", action: { voiceInput.clearError() }) { Image(systemName: "xmark") }
                     .buttonStyle(.plain).accessibilityLabel("关闭语音输入提示")
             }.font(.system(size: 10)).foregroundStyle(.secondary)
         }
@@ -511,69 +587,128 @@ struct CompanionView: View {
         inputFocused = true
     }
 
-    private var tabBar: some View {
-        HStack(spacing: 5) {
-            ForEach(CompanionPage.allCases.filter { $0 != .screen && $0 != .settings && ($0 != .chat || chat.isEnabled) }) { tab in
-                DwellButton(target: tab.title, allowsDwell: page != tab, action: { page = tab }) {
-                    VStack(spacing: 4) {
+    private func navigationBar(vertical: Bool) -> some View {
+        let availablePages = CompanionPage.allCases.filter {
+            $0 != .settings && $0 != .image && ($0 != .screen || vertical)
+        }
+        let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 5))
+        return layout {
+            ForEach(availablePages) { tab in
+                let isSelected = navigationPage == tab
+                let itemLayout = vertical ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 4))
+                DwellButton(target: tab.title, allowsDwell: !isSelected, action: { page = tab }) {
+                    itemLayout {
                         Image(systemName: tab.icon)
-                            .font(.system(size: 13, weight: page == tab ? .semibold : .regular))
-                        Text(tab.title)
-                            .font(.system(size: 10, weight: page == tab ? .semibold : .medium))
+                            .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                            .frame(width: 18)
+                        Text(tab == .screen ? "屏幕助手" : tab.title)
+                            .font(.system(size: vertical ? 12 : 10, weight: isSelected ? .semibold : .medium))
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 8)
-                    .foregroundStyle(page == tab ? CatTheme.teal : Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: vertical ? .leading : .center)
+                    .padding(.horizontal, vertical ? 10 : 2)
+                    .padding(.vertical, 8)
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .background {
-                        if page == tab {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(.primary.opacity(0.075))
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(.primary.opacity(0.10))
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(.primary.opacity(0.12), lineWidth: 0.6)
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(.primary.opacity(0.14), lineWidth: 0.75)
                                 }
-                                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
                                 .matchedGeometryEffect(id: "selectedTab", in: tabSelection)
                         }
                     }
                 }.buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-        }.padding(4)
-            .stashGlassSurface(cornerRadius: 18, emphasis: true)
-            .padding(.horizontal, 12).padding(.top, 3).padding(.bottom, 10)
+            if vertical { Spacer(minLength: 0) }
+        }
+        .padding(vertical ? 7 : 4)
+        .stashGlassSurface(cornerRadius: 17, emphasis: true)
+    }
+
+    private var canAddAttachments: Bool {
+        chat.isEnabled && !chat.isGenerating && !attachments.isLoading && !voiceInputActive
+            && !isPreparingSubmission && attachments.items.count < AttachmentStore.maximumAttachments
+    }
+
+    private func addShelfFiles(_ ids: [UUID]) {
+        guard canAddAttachments, !ids.isEmpty else { return }
+        guard let urls = shelf.fileURLs(for: ids) else {
+            page = .chat
+            attachmentError = "有暂存文件已移除，请重新选择。"
+            return
+        }
+        addAttachments(urls, fromShelf: shelf.storageURL)
     }
 
     private func submitInput() {
-        let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard chat.isEnabled, (!question.isEmpty || !attachments.items.isEmpty), !chat.isGenerating, !chat.authRequired, !attachments.isLoading, !voiceInputActive else { return }
-        if !attachments.items.isEmpty {
-            do {
-                let batch = attachments.items
-                let submittingProvider = chat.provider
-                let prepared = try AttachmentPrompt.prepare(question: question, items: batch, online: submittingProvider == .codex)
-                attachmentError = nil
-                input = ""
-                page = .chat
-                Task {
-                    guard chat.isEnabled, chat.provider == submittingProvider else { if input.isEmpty { input = question }; return }
-                    let success = await chat.send(prepared.text, imageURLs: prepared.imageURLs, hasAttachments: true)
-                    if success { for item in batch { attachments.remove(id: item.id) } }
-                }
-            } catch { attachmentError = error.localizedDescription }
+        let draft = input
+        let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard chat.isEnabled, (!question.isEmpty || !attachments.items.isEmpty), !chat.isGenerating,
+              !chat.authRequired, !attachments.isLoading, !voiceInputActive, !isPreparingSubmission else { return }
+
+        let candidates = shelf.items.filter { !$0.isDirectory }.map { ShelfReference.Candidate(id: $0.id, name: $0.name) }
+        let resolved = ShelfReference.resolve(question, candidates: candidates)
+        if let unresolved = resolved.unresolved.first {
+            switch unresolved.reason {
+            case .notFound: attachmentError = "中转站找不到「\(unresolved.name)」。请检查文件名，或使用输入框旁的中转站按钮。"
+            case .ambiguous: attachmentError = "中转站有同名文件「\(unresolved.name)」。删除这处引用，再用中转站按钮选定具体文件。"
+            }
             return
         }
-        input = ""
-        submit(question)
+        let manualFiles = attachments.items
+        guard manualFiles.count + resolved.ids.count <= AttachmentStore.maximumAttachments else {
+            attachmentError = "一次最多发送 4 个文件，请减少附件或文件引用。"
+            return
+        }
+        guard let shelfURLs = shelf.fileURLs(for: resolved.ids) else {
+            attachmentError = "有暂存文件已移除，请检查引用。"
+            return
+        }
+
+        let provider = chat.provider
+        isPreparingSubmission = true
+        attachmentError = nil
+        Task {
+            defer { isPreparingSubmission = false }
+            let referenced = AttachmentStore()
+            defer { referenced.clear() }
+            if !shelfURLs.isEmpty {
+                await referenced.add(urls: shelfURLs, fromShelf: shelf.storageURL)
+                guard referenced.items.count == shelfURLs.count else {
+                    attachmentError = referenced.errorMessage ?? "有文件无法读取，请检查后再发送。"
+                    return
+                }
+            }
+            guard page == .chat, chat.isEnabled, chat.provider == provider, !chat.isGenerating,
+                  !chat.authRequired, input == draft, attachments.items.map(\.id) == manualFiles.map(\.id) else {
+                attachmentError = "当前页面、草稿或 AI 提供方已改变，请检查后重新发送。"
+                return
+            }
+            let files = manualFiles + referenced.items
+            do {
+                let prepared = files.isEmpty
+                    ? PreparedAttachmentPrompt(text: question, imageURLs: [], isTruncated: false)
+                    : try AttachmentPrompt.prepare(question: question, items: files, online: provider == .codex)
+                input = ""
+                let success = await chat.send(prepared.text, imageURLs: prepared.imageURLs, hasAttachments: !files.isEmpty)
+                if success { for item in manualFiles { attachments.remove(id: item.id) } }
+                else if input.isEmpty { input = draft }
+            } catch { attachmentError = error.localizedDescription }
+        }
     }
 
     private var fileAccessActions: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("读取与识别").font(.system(size: 13, weight: .semibold)).stashHighlightedText()
-            Text("选择文件或图片，预览内容后向当前 AI 提问。")
+            Text("文件阅读").font(.system(size: 13, weight: .semibold)).stashHighlightedText()
+            Text("选择文件，预览内容后向当前 AI 提问。")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
-            HStack(spacing: 9) {
-                DwellButton(target: "读取文件", action: { chooseAttachments(imagesOnly: false) }) { Label("读取文件", systemImage: "doc.text.magnifyingglass") }
-                DwellButton(target: "识图", action: { page = .image }) { Label("识图", systemImage: "photo.viewfinder") }
-            }.font(.system(size: 11)).disabled(chat.isGenerating || attachments.isLoading || attachments.items.count >= 4)
+            DwellButton(target: "读取文件", action: { chooseAttachments(imagesOnly: false) }) {
+                Label("读取文件", systemImage: "doc.text.magnifyingglass")
+            }
+            .font(.system(size: 11)).disabled(chat.isGenerating || attachments.isLoading || attachments.items.count >= 4)
         }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
             .stashGlassSurface(cornerRadius: 15)
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
@@ -594,11 +729,11 @@ struct CompanionView: View {
         }
     }
 
-    private func addAttachments(_ urls: [URL]) {
-        guard chat.isEnabled, !chat.isGenerating else { return }
+    private func addAttachments(_ urls: [URL], fromShelf root: URL? = nil) {
+        guard canAddAttachments, !urls.isEmpty else { return }
         page = .chat
         attachmentError = nil
-        Task { await attachments.add(urls: urls) }
+        Task { await attachments.add(urls: urls, fromShelf: root) }
     }
 
     private func analyzeRecognizedImage(_ item: ChatAttachment, _ question: String) {
@@ -639,11 +774,6 @@ struct CompanionView: View {
         }
     }
 
-    private func submit(_ question: String) {
-        guard chat.isEnabled, !chat.isGenerating, !chat.authRequired else { return }
-        page = .chat
-        Task { await chat.send(question) }
-    }
 }
 
 @MainActor final class PanelNavigation: ObservableObject {
@@ -654,11 +784,12 @@ struct CompanionView: View {
 enum CompanionPage: String, CaseIterable, Identifiable {
     case home, chat, files, image, reminders, mail, screen, settings
     var id: String { rawValue }
+    var usesAI: Bool { self == .chat || self == .image || self == .screen }
     var title: String {
         switch self {
         case .home: "首页"
         case .settings: "偏好设置"
-        case .chat: "聊天"
+        case .chat: "AI"
         case .files: "文件"
         case .image: "识图"
         case .reminders: "日程"
@@ -672,7 +803,7 @@ enum CompanionPage: String, CaseIterable, Identifiable {
         case .settings: "slider.horizontal.3"
         case .chat: "bubble.left.and.bubble.right"
         case .files: "tray"
-        case .image: "photo.viewfinder"
+        case .image: "camera.viewfinder"
         case .reminders: "calendar"
         case .mail: "envelope"
         case .screen: "viewfinder"
@@ -693,10 +824,10 @@ private struct CompanionMessageView: View {
                     .fontWeight(.semibold).stashHighlightedText()
                 Spacer(minLength: 3)
                 if !message.content.isEmpty {
-                    Button {
+                    DwellButton(target: "复制消息", action: {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(message.content, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }
+                    }) { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.plain).help("复制内容").accessibilityLabel("复制消息")
                 }
             }.font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)

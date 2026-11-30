@@ -62,7 +62,7 @@ final class AttachmentStore: ObservableObject {
 
     deinit { try? FileManager.default.removeItem(at: cacheURL) }
 
-    func add(urls: [URL], imagesOnly: Bool = false) async {
+    func add(urls: [URL], imagesOnly: Bool = false, fromShelf shelfRoot: URL? = nil) async {
         guard !isLoading else {
             errorMessage = "附件仍在读取，请稍候再添加。"
             return
@@ -84,7 +84,7 @@ final class AttachmentStore: ObservableObject {
             guard generation == operation else { break }
             let scoped = url.startAccessingSecurityScopedResource()
             let result = await Task.detached(priority: .userInitiated) {
-                Result { try AttachmentReader.read(url: url, cacheRoot: root, imagesOnly: imagesOnly) }
+                Result { try AttachmentReader.read(url: url, cacheRoot: root, imagesOnly: imagesOnly, shelfRoot: shelfRoot) }
             }.value
             if scoped { url.stopAccessingSecurityScopedResource() }
             guard generation == operation else {
@@ -129,7 +129,7 @@ private enum AttachmentReader {
         "kts", "m", "mm", "srt", "vtt", "ipynb", "conf", "cfg"
     ]
 
-    static func read(url: URL, cacheRoot: URL, imagesOnly: Bool) throws -> ChatAttachment {
+    static func read(url: URL, cacheRoot: URL, imagesOnly: Bool, shelfRoot: URL?) throws -> ChatAttachment {
         guard url.isFileURL else { throw AttachmentReadError.invalid("仅支持选择本机文件。") }
         let ext = url.pathExtension.lowercased()
         let type = UTType(filenameExtension: ext)
@@ -142,7 +142,7 @@ private enum AttachmentReader {
         var succeeded = false
         defer { if !succeeded { try? FileManager.default.removeItem(at: directory) } }
         let source = directory.appendingPathComponent("source" + (ext.isEmpty ? "" : "." + ext))
-        let byteCount = try copyRegularFile(url, to: source)
+        let byteCount = try copyRegularFile(url, to: source, shelfRoot: shelfRoot)
         let result: (String, String?, Bool, URL?, ChatAttachmentKind)
         var imageRecognition: ImageRecognitionResult?
         if isImage {
@@ -181,8 +181,13 @@ private enum AttachmentReader {
     }
 
     /// O_NOFOLLOW + fstat keep symbolic links and special files out, including a replacement race.
-    static func copyRegularFile(_ url: URL, to destination: URL) throws -> Int64 {
-        let fd = url.path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+    static func copyRegularFile(_ url: URL, to destination: URL, shelfRoot: URL?) throws -> Int64 {
+        let fd: Int32
+        if let shelfRoot {
+            fd = try openShelfFile(url, root: shelfRoot)
+        } else {
+            fd = url.path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+        }
         guard fd >= 0 else {
             throw AttachmentReadError.invalid(errno == ELOOP ? "不读取符号链接，请选择原始文件。" : "无法打开文件，请检查访问权限。")
         }
@@ -213,6 +218,26 @@ private enum AttachmentReader {
             }
         }
         return total
+    }
+
+    private static func openShelfFile(_ url: URL, root: URL) throws -> Int32 {
+        let parent = url.deletingLastPathComponent()
+        let name = url.lastPathComponent
+        let invalidFile = AttachmentReadError.invalid("暂存文件已移除，或其位置不再有效。")
+        guard parent.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
+              UUID(uuidString: parent.lastPathComponent) != nil,
+              !name.isEmpty, name != ".", name != ".." else { throw invalidFile }
+
+        let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW
+        let rootFD = root.path.withCString { Darwin.open($0, directoryFlags) }
+        guard rootFD >= 0 else { throw invalidFile }
+        defer { Darwin.close(rootFD) }
+        let parentFD = parent.lastPathComponent.withCString { openat(rootFD, $0, directoryFlags) }
+        guard parentFD >= 0 else { throw invalidFile }
+        defer { Darwin.close(parentFD) }
+        let fileFD = name.withCString { openat(parentFD, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+        guard fileFD >= 0 else { throw invalidFile }
+        return fileFD
     }
 
     static func limit(_ text: String) -> (text: String, truncated: Bool) {

@@ -14,6 +14,8 @@ xcrun swiftc -warnings-as-errors -parse-as-library "$PROJECT_DIR/Sources/Calculu
 "$TEST_DIR/calculus"
 xcrun swiftc -warnings-as-errors -parse-as-library "$PROJECT_DIR/Sources/ShelfStore.swift" "$PROJECT_DIR/Tests/ShelfStoreTests.swift" -framework AppKit -o "$TEST_DIR/shelf"
 "$TEST_DIR/shelf"
+xcrun swiftc -warnings-as-errors -parse-as-library -sdk "$TASK_SDK_PATH" -target arm64-apple-macos14.0 "$PROJECT_DIR/Sources/ShelfReference.swift" "$PROJECT_DIR/Tests/ShelfReferenceTests.swift" -o "$TEST_DIR/shelf-reference"
+"$TEST_DIR/shelf-reference"
 xcrun swiftc -warnings-as-errors -parse-as-library -target arm64-apple-macos14.0 "$PROJECT_DIR/Sources/ArchiveService.swift" "$PROJECT_DIR/Tests/ArchiveServiceTests.swift" -o "$TEST_DIR/archive"
 "$TEST_DIR/archive"
 xcrun swiftc -warnings-as-errors -parse-as-library "$PROJECT_DIR/Sources/CodexUsage.swift" "$PROJECT_DIR/Tests/CodexUsageTests.swift" -o "$TEST_DIR/codex-usage"

@@ -79,18 +79,19 @@ struct ReminderView: View {
             }
             HStack(spacing: 10) {
                 if store.authorization.status == .notDetermined {
-                    Button(store.isRequestingAuthorization ? "等待系统选择…" : "开启系统通知") {
+                    DwellButton(target: "请求系统通知权限", confirmOnDwell: true, action: {
                         Task { await store.requestAuthorization() }
-                    }.font(.system(size: 10, weight: .medium))
+                    }) { Text(store.isRequestingAuthorization ? "等待系统选择…" : "开启系统通知") }
+                        .font(.system(size: 10, weight: .medium))
                         .disabled(store.isRequestingAuthorization)
                     if store.isRequestingAuthorization {
-                        DwellButton(target: "打开通知设置", action: store.openSystemNotificationSettings) {
+                        DwellButton(target: "打开通知设置", confirmOnDwell: true, action: store.openSystemNotificationSettings) {
                             Text("通知设置")
                         }
                             .font(.system(size: 10))
                     }
                 } else if store.authorization.status == .denied || (store.authorization.canSchedule && !store.authorization.alertsEnabled) {
-                    DwellButton(target: "打开通知设置", action: store.openSystemNotificationSettings) {
+                    DwellButton(target: "打开通知设置", confirmOnDwell: true, action: store.openSystemNotificationSettings) {
                         Text("打开通知设置")
                     }
                         .font(.system(size: 10, weight: .medium))
@@ -120,9 +121,23 @@ struct ReminderView: View {
                 .padding(.horizontal, 9).padding(.vertical, 8)
                 .stashGlassSurface(cornerRadius: 10, emphasis: true)
                 .accessibilityLabel("提醒备注")
-            Picker("重复", selection: $recurrence) {
-                ForEach(ReminderRecurrence.allCases) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().font(.system(size: 11))
+            HStack(spacing: 3) {
+                ForEach(ReminderRecurrence.allCases) { option in
+                    let selected = recurrence == option
+                    DwellButton(target: "重复频率：\(option.title)", allowsDwell: !selected, action: {
+                        recurrence = option
+                    }) {
+                        Text(option.title)
+                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .frame(maxWidth: .infinity).padding(.vertical, 4)
+                            .background(.primary.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(3).stashGlassSurface(cornerRadius: 8)
+            .accessibilityElement(children: .contain).accessibilityLabel("重复频率")
             DatePicker(recurrence == .daily ? "时刻" : (recurrence == .weekly ? "星期／时刻" : "日期／时间"),
                        selection: $date, displayedComponents: recurrence == .daily ? [.hourAndMinute] : [.date, .hourAndMinute])
                 .datePickerStyle(.field).font(.system(size: 10))
@@ -134,7 +149,9 @@ struct ReminderView: View {
             HStack {
                 Text("\(title.count)/120").font(.system(size: 9)).foregroundStyle(title.count > 120 ? Color.red : Color.secondary)
                 Spacer()
-                Button(store.isBusy ? "保存中…" : "添加提醒") { addReminder() }
+                DwellButton(target: "添加提醒", confirmOnDwell: true, action: addReminder) {
+                    Text(store.isBusy ? "保存中…" : "添加提醒")
+                }
                     .font(.system(size: 11, weight: .medium))
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isBusy)
             }
@@ -145,7 +162,9 @@ struct ReminderView: View {
         let overdue = !item.isCompleted && item.dueDate <= store.currentDate
         return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 8) {
-                Button { Task { await store.complete(item) } } label: {
+                DwellButton(target: "完成提醒「\(item.title)」", confirmOnDwell: true, action: {
+                    Task { await store.complete(item) }
+                }) {
                     Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 16))
                 }.buttonStyle(.plain)
@@ -167,17 +186,23 @@ struct ReminderView: View {
                         .padding(.horizontal, 6).padding(.vertical, 4)
                         .background(.primary.opacity(0.1), in: Capsule())
                 }
-                Button { Task { await store.remove(item) } } label: { Image(systemName: "trash") }
+                DwellButton(target: "移除提醒「\(item.title)」", confirmOnDwell: true, action: {
+                    Task { await store.remove(item) }
+                }) { Image(systemName: "trash") }
                     .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.secondary)
                     .disabled(store.isBusy).help("移除提醒").accessibilityLabel("移除提醒 \(item.title)")
             }
             if !item.isCompleted && overdue {
                 HStack {
                     Spacer()
-                    Button("10 分钟后提醒") { Task { await store.snooze(item) } }
+                    DwellButton(target: "10 分钟后提醒", confirmOnDwell: true, action: {
+                        Task { await store.snooze(item) }
+                    }) { Text("10 分钟后提醒") }
                         .font(.system(size: 9)).disabled(store.isBusy)
                     if item.recurrence != .once {
-                        Button("完成本次") { Task { await store.complete(item) } }
+                        DwellButton(target: "完成本次提醒", confirmOnDwell: true, action: {
+                            Task { await store.complete(item) }
+                        }) { Text("完成本次") }
                             .font(.system(size: 9)).disabled(store.isBusy)
                     }
                 }
@@ -220,7 +245,7 @@ struct ReminderView: View {
     }
 }
 
-private struct DwellDisclosureStyle: DisclosureGroupStyle {
+struct DwellDisclosureStyle: DisclosureGroupStyle {
     let target: String
 
     func makeBody(configuration: Configuration) -> some View {

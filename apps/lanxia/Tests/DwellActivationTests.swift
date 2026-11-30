@@ -30,10 +30,21 @@ struct DwellActivationTests {
         defer { clock.finishAll() }
         let dwell = DwellActivation(sleep: { await clock.sleep(for: $0) })
         var actions: [String] = []
+        let suite = "WingsDwellTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try require(DwellPreferences.activeDelay(in: defaults) == 1.2, "Fresh preferences use 1.2 seconds")
+        defaults.set(0.1, forKey: DwellPreferences.secondsKey)
+        try require(DwellPreferences.activeDelay(in: defaults) == 0.5, "Subminimum delay clamps to half a second")
+        defaults.set(4.0, forKey: DwellPreferences.secondsKey)
+        try require(DwellPreferences.activeDelay(in: defaults) == 2.0, "Excess delay clamps to two seconds")
+        defaults.set(false, forKey: DwellPreferences.enabledKey)
+        try require(DwellPreferences.activeDelay(in: defaults) == nil, "Disabled hover has no delay")
+        try require(DwellPreferences.clamp(.nan) == 1.2, "An invalid number uses the default")
 
         dwell.pointerEntered { actions.append("first") }
         try await waitUntil("First dwell starts") { clock.requestedDelays.count == 1 }
-        try require(clock.requestedDelays == [.seconds(2)], "Dwell waits two seconds")
+        try require(clock.requestedDelays == [.milliseconds(1200)], "Dwell uses the normal 1.2-second delay")
         try require(actions.isEmpty, "Entering does not immediately activate")
         dwell.pointerEntered { actions.append("duplicate") }
         await settle()
@@ -46,11 +57,13 @@ struct DwellActivationTests {
         try require(clock.requestedDelays.count == 1, "A stationary pointer cannot trigger another dwell")
 
         dwell.pointerExited()
-        dwell.pointerEntered { actions.append("left too soon") }
+        dwell.pointerEntered(seconds: 0.5) { actions.append("left too soon") }
         try await waitUntil("Second dwell starts") { clock.requestedDelays.count == 2 }
+        try require(clock.requestedDelays.last == .milliseconds(500), "Minimum delay reaches the timer unchanged")
         dwell.pointerExited()
-        dwell.pointerEntered { actions.append("re-entered") }
+        dwell.pointerEntered(seconds: 2) { actions.append("re-entered") }
         try await waitUntil("Re-entered dwell starts") { clock.requestedDelays.count == 3 }
+        try require(clock.requestedDelays.last == .seconds(2), "Maximum delay reaches the timer unchanged")
         clock.finish(1)
         await settle()
         try require(actions == ["first"], "A late completion after exiting cannot fire")
@@ -74,7 +87,7 @@ struct DwellActivationTests {
         clock.finish(4)
         try await waitUntil("Dwell after leaving finishes") { actions.count >= 3 }
         try require(actions == ["first", "re-entered", "after click and exit"], "Leaving after a click permits the next dwell")
-        print("PASS: two-second dwell, single activation, exit and click cancellation, and stale async completions")
+        print("PASS: dwell preferences and range, single activation, exit and click cancellation, and stale async completions")
     }
 
     private static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {

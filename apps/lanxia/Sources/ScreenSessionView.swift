@@ -81,12 +81,12 @@ struct ScreenSessionView: View {
             Text("选择要持续查看的窗口或屏幕。点击分析时提交当前预览。")
                 .font(.system(size: 11)).foregroundStyle(.secondary).lineSpacing(3)
             HStack(spacing: 12) {
-                Button { assistant.start() } label: {
+                DwellButton(target: "选择屏幕会话来源", confirmOnDwell: true, action: assistant.start) {
                     Label(assistant.capture.isRunning ? "重新选择" : "选择并开始", systemImage: "rectangle.on.rectangle")
                 }
                 .disabled(isSessionBusy || assistant.isAnalyzing || chat.isGenerating)
                 Spacer(minLength: 0)
-                Button { assistant.stop() } label: {
+                DwellButton(target: "停止屏幕会话", confirmOnDwell: true, action: assistant.stop) {
                     Label(assistant.capture.isStopping ? "正在停止…" : "停止会话", systemImage: "stop.circle")
                 }
                 .disabled(assistant.capture.isStopping
@@ -111,10 +111,10 @@ struct ScreenSessionView: View {
                  ? "点击分析会将当前画面识别出的文字及你的问题发送至 DeepSeek。"
                  : "分析时会将当前选择的新画面和问题发送至 OpenAI，使用 Codex 账号额度。")
                 .font(.system(size: 10)).foregroundStyle(.secondary).lineSpacing(3)
-            Button {
+            DwellButton(target: "将当前画面内容发送至 \(chat.provider.destinationName)", confirmOnDwell: true, action: {
                 guard canAnalyze else { return }
                 Task { await assistant.analyze(question: question.trimmingCharacters(in: .whitespacesAndNewlines), chat: chat) }
-            } label: {
+            }) {
                 Label(chat.provider == .deepseek ? "用 DeepSeek 分析当前画面" : "用 Codex 分析当前画面", systemImage: "sparkles")
                     .font(.system(size: 12, weight: .medium))
                     .frame(maxWidth: .infinity).padding(.vertical, 9)
@@ -135,7 +135,9 @@ struct ScreenSessionView: View {
                 if assistant.isAnalyzing { ProgressView().controlSize(.small) }
                 Spacer(minLength: 0)
                 if assistant.isAnalyzing {
-                    Button("停止回答") { assistant.stopAnswer() }
+                    DwellButton(target: "停止当前屏幕回答", confirmOnDwell: true, action: assistant.stopAnswer) {
+                        Text("停止回答")
+                    }
                         .font(.system(size: 10)).accessibilityLabel("停止当前屏幕回答")
                 }
             }

@@ -75,6 +75,13 @@ final class ShelfStore: ObservableObject {
         return storageURL.appendingPathComponent(item.storedName)
     }
 
+    /// Resolve only indexed file copies. The attachment reader opens them relative to the shelf.
+    func fileURLs(for ids: [UUID]) -> [URL]? {
+        let byID = Dictionary(uniqueKeysWithValues: items.filter { !$0.isDirectory }.map { ($0.id, $0) })
+        let files = ids.compactMap { byID[$0].map(url(for:)) }
+        return files.count == ids.count ? files : nil
+    }
+
     func importWithPanel() {
         guard !isImporting, canMutate else { return }
         let panel = NSOpenPanel()
