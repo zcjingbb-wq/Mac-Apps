@@ -61,6 +61,10 @@ cp config/vision-reference.toml config/local-vision.toml
 .venv/bin/python -m pytest -q
 ```
 
+### 上电自启动
+
+练习台手动启动验证通过后，可使用 [systemd 单元](deploy/wro-autopilot.service)。参考路径为 `/opt/wro-autopilot`，运行账户 `wro` 需要读取程序配置并访问摄像头和下位机串口。日志目录若启用，也需要有写权限。按实际路径和账号调整单元，将其安装到 `/etc/systemd/system/wro-autopilot.service` 后执行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable wro-autopilot.service`。再用完整断电重启验证上电等待、实体发车与故障锁止。
+
 ## 边界
 
 - 参考配置假设从允许的起始直道中间区域发车。停车位内发车、实际场地墙体变化下的稳定性、临时规则和官方计分仍需单独验收。
