@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="WRO 未来工程师机械车的训练模拟与赛程演练。">
+  <meta name="color-scheme" content="dark">
+  <title>WRO 赛道控制台</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./" aria-label="WRO 赛道控制台首页"><span class="brand-mark" aria-hidden="true"></span><span>APEX<span class="brand-divider">/</span>WRO<small>赛道控制台</small></span></a>
+      <div class="top-actions">
+        <span class="site-state"><i></i>离线原型</span>
+        <button class="quiet rules-button" id="rule-open" type="button"><span class="book-icon" aria-hidden="true"></span>规则参考</button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">WRO FUTURE ENGINEERS <span></span> 2026</p>
+        <h1 id="page-title">自动驾驶控制台<span>.</span></h1>
+        <p class="subtitle">未来工程师无人驾驶 · 面向高中队伍</p>
+      </div>
+      <div class="mode-switch" role="group" aria-label="控制台模式">
+        <button type="button" id="mode-practice" aria-pressed="true"><i class="sliders-icon" aria-hidden="true"></i>训练模拟</button>
+        <button type="button" id="mode-match" aria-pressed="false"><i class="flag-icon" aria-hidden="true"></i>赛程演练</button>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <div class="main-column">
+        <section class="panel track-panel" aria-labelledby="map-title">
+          <header class="panel-head">
+            <div class="panel-title"><span class="panel-icon view-icon" aria-hidden="true"></span><div><h2 id="map-title">赛道视图</h2><p id="map-caption">车辆位置与行驶方向</p></div></div>
+            <span class="tag green-tag"><i></i><span id="map-mode">训练模拟</span></span>
+          </header>
+          <div class="map" aria-label="训练用示意赛道">
+            <div class="map-caption"><span>TRACK VIEW</span><span>俯视 · 示意</span></div>
+            <div class="north" aria-hidden="true"><span>N</span><i></i></div>
+            <div class="map-scale" aria-hidden="true"><i></i>比例示意</div>
+            <div class="track-scene" aria-hidden="true">
+              <div class="track track-outer"></div>
+              <div class="track track-inner">
+                <span class="apex-horizontal"></span><span class="apex-vertical"></span>
+                <span class="infield-mark">+</span><span class="infield-text">APEX<span>FUTURE ENGINEERS</span></span>
+              </div>
+              <div class="track driving-line"></div>
+              <span class="track-marker marker-a"></span><span class="track-marker marker-b"></span>
+              <span class="track-marker marker-c"></span><span class="track-marker marker-d"></span>
+              <span class="start-line"></span><span class="start-label">START</span>
+              <div class="robot" id="robot" style="--x:23%;--y:73%;--heading:0deg"><span class="robot-halo"></span><span id="robot-heading" class="robot-heading"><i class="wheel wheel-fl"></i><i class="wheel wheel-fr"></i><i class="wheel wheel-rl"></i><i class="wheel wheel-rr"></i><i class="car-body"></i><i class="car-cabin"></i><i class="car-nose"></i></span></div>
+            </div>
+            <div class="map-offset" aria-hidden="true">XY / SIM</div>
+          </div>
+          <div class="map-footer">
+            <div class="map-key"><span><i class="vehicle-key"></i>模拟车</span><span><i class="route-key"></i>示意路线</span></div>
+            <div class="map-footer-actions"><span id="map-status">待机</span><button class="small-button" id="recenter" type="button" title="重置模拟车位置"><span aria-hidden="true">⟲</span>回到起点</button></div>
+          </div>
+          <div class="telemetry" aria-label="模拟遥测">
+            <div><p><i class="metric-icon battery-icon"></i>电池</p><strong id="telemetry-battery">84%</strong></div>
+            <div><p><i class="metric-icon signal-icon"></i>模拟链路</p><strong id="telemetry-signal">已连接</strong></div>
+            <div><p><i class="metric-icon output-icon"></i>驱动输出</p><strong id="telemetry-output">0%</strong></div>
+            <div><p><i class="metric-icon position-icon"></i>赛道位置</p><strong id="telemetry-location">23 / 73</strong></div>
+          </div>
+        </section>
+        <section class="panel log-panel" aria-labelledby="log-title">
+          <header class="panel-head">
+            <div class="panel-title"><span class="panel-icon list-icon" aria-hidden="true"></span><div><h2 id="log-title">运行记录</h2><p>本次会话的操作事件</p></div></div>
+            <div class="log-actions"><button class="quiet" id="log-clear" type="button">清空</button><button class="small-button" id="log-export" type="button">导出记录</button></div>
+          </header>
+          <ul class="log-list" id="log-list" aria-label="最近操作"></ul>
+        </section>
+      </div>
+
+      <aside class="side-column" aria-label="车辆与操作">
+        <section class="panel device-panel" aria-labelledby="device-title">
+          <header class="panel-head"><div class="panel-title"><span class="panel-icon car-icon" aria-hidden="true"></span><div><h2 id="device-title">车辆状态</h2><p>设备与连接</p></div></div></header>
+          <div class="device-body"><div class="device-details"><div class="device-index" aria-hidden="true">01</div><div><div class="device-name">模拟机械车</div><span class="device-meta"><i id="connection-dot" data-online="true"></i><span id="connection-label">模拟已连接</span></span></div></div><button class="small-button" id="connection-toggle" type="button">断开</button></div>
+        </section>
+
+        <section class="panel control-panel" id="practice-controls" aria-labelledby="control-title">
+          <header class="panel-head"><div class="panel-title"><span class="panel-icon sliders-icon" aria-hidden="true"></span><div><h2 id="control-title">训练控制</h2><p id="direction-status">方向输入待机</p></div></div></header>
+          <div class="control-body">
+            <div class="dpad" aria-label="按住控制车辆方向">
+              <button type="button" class="direction dir-up" data-dir="up" aria-label="向前"><i></i><span>W</span></button>
+              <button type="button" class="direction dir-left" data-dir="left" aria-label="向左"><i></i><span>A</span></button>
+              <button type="button" class="direction dir-down" data-dir="down" aria-label="向后"><i></i><span>S</span></button>
+              <button type="button" class="direction dir-right" data-dir="right" aria-label="向右"><i></i><span>D</span></button>
+            </div>
+            <p class="control-hint">按住方向键或 WASD，松开即停</p>
+            <div class="slider-field"><label for="speed">输出上限</label><output id="speed-value" for="speed">40%</output><input id="speed" type="range" min="10" max="100" value="40" step="5"></div>
+            <button class="action-primary" id="start-auto" type="button"><i class="play-icon" aria-hidden="true"></i>模拟自动驾驶</button>
+            <p class="auto-state" id="auto-state" aria-live="polite">沿示意路线自动行驶</p>
+          </div>
+          <div class="stop-footer"><button class="stop-button" id="stop" type="button"><i aria-hidden="true"></i>急停</button><div class="stop-details"><span id="stop-state" aria-live="polite">空格 / Esc</span><button class="quiet" id="reset-stop" type="button" hidden>解除急停</button></div></div>
+        </section>
+
+        <section class="panel control-panel match-panel" id="match-controls" aria-labelledby="match-title" hidden>
+          <header class="panel-head"><div class="panel-title"><span class="panel-icon flag-icon" aria-hidden="true"></span><div><h2 id="match-title">赛程演练</h2><p>本地观赛计时</p></div></div></header>
+          <div class="match-body">
+            <label class="challenge-field" for="challenge">挑战类型<select id="challenge"><option value="180" data-summary="自主行驶三圈并停入终点区。">开放挑战</option><option value="180" data-summary="红标走右侧，绿标走左侧，完成三圈与平行泊车。">障碍挑战</option></select></label>
+            <p id="challenge-summary" class="challenge-summary">自主行驶三圈并停入终点区。</p>
+            <div class="timer-box"><output id="timer" role="timer">03:00</output><span id="timer-state" aria-live="polite">待发车</span></div>
+            <div class="checklist-title"><h3>发车检查</h3><span id="checklist-count">0 / 3</span></div>
+            <fieldset id="checklist" aria-label="发车检查"><label><input type="checkbox" data-check>车辆已放入起始区</label><label><input type="checkbox" data-check>已确认关闭车载无线通信</label><label><input type="checkbox" data-check>已获发车口令并按车身启动键</label></fieldset>
+            <button class="action-primary" id="start-timer" disabled type="button"><i class="play-icon" aria-hidden="true"></i>开始观赛计时</button>
+            <div class="timer-actions"><button class="small-button" id="finish-timer" disabled type="button">结束计时</button><button class="small-button" id="reset-timer" type="button">重置本轮</button></div>
+          </div>
+          <div class="match-note"><strong>车载自主运行</strong><p>发车由车身完成。页面只记本地时间，正式赛以裁判计时为准。</p></div>
+        </section>
+      </aside>
+    </div>
+    <footer class="footer"><span>APEX / WRO</span><span id="bottom-mode">训练模拟 · 仅浏览器内运行</span><span>v0.1.0</span></footer>
+  </main>
+
+  <dialog id="rule-modal" aria-labelledby="rule-title">
+    <div class="dialog-head"><div><p class="eyebrow">FUTURE ENGINEERS · 2026</p><h2 id="rule-title">规则参考</h2></div><button class="small-button" id="rule-close" type="button" aria-label="关闭规则">关闭</button></div>
+    <ul class="rules">
+      <li><strong>自主发车与行驶</strong><p>根据裁判口令，按车辆上的启动按钮。赛中由车辆自主行驶。</p></li>
+      <li><strong>赛中无线通信</strong><p>赛轮内禁止使用车载无线通信，内置无线功能须关闭。赛程演练仅在主办方允许使用电子设备的区域进行。</p></li>
+      <li><strong>每轮 3 分钟</strong><p>开放挑战与障碍挑战均为 3 分钟。障碍挑战包含辨识交通标志和泊车任务。</p></li>
+      <li><strong>规则版本</strong><p>本页参考 2026 WRO 国际未来工程师无人驾驶规则。国内及地区赛事以当届组委会发布为准。</p></li>
+    </ul>
+    <p class="dialog-links"><a href="https://wro-association.org/wp-content/uploads/WRO-2026-Future-Engineers-Self-Driving-Cars-General-Rules.pdf" target="_blank" rel="noopener noreferrer">国际规则</a><a href="https://www.semia.com/static/upload/file/20260702/1782967954170715.pdf" target="_blank" rel="noopener noreferrer">中国赛区规则</a><a href="https://wro-association.org/competition/questions-answers/" target="_blank" rel="noopener noreferrer">官方规则问答</a></p>
+  </dialog>
+</body>
+</html>

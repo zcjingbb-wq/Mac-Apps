@@ -2,6 +2,8 @@
 
 ## 2026-11-30
 
+- **WRO 赛道控制台 0.1.0** · 首版机械车自动驾驶训练模拟与赛程演练，支持发车检查、3 分钟观赛计时与日志导出。详见[WRO 赛道控制台更新日志](apps/wro-field-console/CHANGELOG.md)。
+
 - **Wings 2.3.1（Build 27）** · 新增窗口拖动、更通透的液态玻璃和从左到右的按钮覆盖动画。详见[Wings 更新日志](apps/lanxia/CHANGELOG.md)。
 
 - **Wings 2.3.0（Build 26）** · 横向自适应面板、可调悬停、液态玻璃动画与常驻 AI，支持聊天直接引用中转站文件。详见[Wings 更新日志](apps/lanxia/CHANGELOG.md)。
