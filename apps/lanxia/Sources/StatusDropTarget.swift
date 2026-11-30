@@ -9,7 +9,12 @@ final class StatusDropTarget: NSView {
     var hoverDelay: () -> Double? = { DwellPreferences.activeDelay() }
     private let activation = DwellActivation()
     private let highlight = CALayer()
-    private let progress = CAShapeLayer()
+    private let progress = CALayer()
+    private let wave = CALayer()
+    private let liquid = CAGradientLayer()
+    private let liquidMask = CAShapeLayer()
+    private let waveEdge = CAShapeLayer()
+    private var highlightOpacity: Float = 0
     private var pressInProgress = false
 
     override init(frame frameRect: NSRect) {
@@ -17,12 +22,25 @@ final class StatusDropTarget: NSView {
         wantsLayer = true
         highlight.cornerRadius = 5
         highlight.opacity = 0
-        progress.lineWidth = 2
-        progress.lineCap = .round
-        progress.strokeEnd = 0
+        progress.cornerRadius = highlight.cornerRadius
+        progress.masksToBounds = true
+        progress.isHidden = true
+        liquid.mask = liquidMask
+        liquid.startPoint = CGPoint(x: 0.5, y: 0)
+        liquid.endPoint = CGPoint(x: 0.5, y: 1)
+        waveEdge.fillColor = nil
+        waveEdge.lineWidth = 1.15
+        waveEdge.lineCap = .round
+        wave.addSublayer(liquid)
+        wave.addSublayer(waveEdge)
+        progress.addSublayer(wave)
         layer?.addSublayer(highlight)
         layer?.addSublayer(progress)
         refreshColors()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(displayOptionsChanged(_:)),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
+        )
         addTrackingArea(NSTrackingArea(rect: .zero,
                                        options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
@@ -37,12 +55,29 @@ final class StatusDropTarget: NSView {
     override func layout() {
         super.layout()
         withoutLayerAnimation {
-            highlight.frame = bounds.insetBy(dx: 3, dy: 2)
-            progress.frame = bounds
-            let bar = CGMutablePath()
-            bar.move(to: CGPoint(x: 7, y: 3))
-            bar.addLine(to: CGPoint(x: max(7, bounds.width - 7), y: 3))
-            progress.path = bar
+            highlight.frame = bounds.insetBy(dx: min(3, bounds.width / 2), dy: min(2, bounds.height / 2))
+            progress.frame = highlight.frame
+            let width = progress.bounds.width
+            let height = progress.bounds.height
+            wave.frame = CGRect(x: 0, y: 0, width: width + 8, height: height)
+            liquid.frame = wave.bounds
+            liquidMask.frame = liquid.bounds
+            waveEdge.frame = wave.bounds
+
+            // Overscan the right edge so the first and last animation frames
+            // start empty and finish flush with the rounded clipping layer.
+            let edge = CGMutablePath()
+            edge.move(to: CGPoint(x: width + 4, y: 0))
+            edge.addCurve(to: CGPoint(x: width + 4, y: height),
+                          control1: CGPoint(x: width + 10, y: height * 0.35),
+                          control2: CGPoint(x: width - 2, y: height * 0.65))
+            waveEdge.path = edge
+            let area = CGMutablePath()
+            area.addPath(edge)
+            area.addLine(to: CGPoint(x: 0, y: height))
+            area.addLine(to: .zero)
+            area.closeSubpath()
+            liquidMask.path = area
         }
     }
 
@@ -119,30 +154,57 @@ final class StatusDropTarget: NSView {
     }
 
     private func startProgress(seconds: Double) {
-        withoutLayerAnimation { progress.strokeEnd = 1 }
+        layoutSubtreeIfNeeded()
+        withoutLayerAnimation { progress.isHidden = false }
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let fill = CABasicAnimation(keyPath: "strokeEnd")
-        fill.fromValue = 0
-        fill.toValue = 1
-        fill.duration = seconds
-        progress.add(fill, forKey: "dwell")
+        let advance = CABasicAnimation(keyPath: "transform.translation.x")
+        advance.fromValue = -wave.bounds.width
+        advance.toValue = 0
+        advance.duration = seconds
+        advance.timingFunction = CAMediaTimingFunction(name: .linear)
+        wave.add(advance, forKey: "dwell")
     }
 
     private func stopProgress() {
-        progress.removeAnimation(forKey: "dwell")
-        withoutLayerAnimation { progress.strokeEnd = 0 }
+        wave.removeAnimation(forKey: "dwell")
+        withoutLayerAnimation { progress.isHidden = true }
     }
 
     private func showHighlight(_ opacity: Float) {
-        withoutLayerAnimation { highlight.opacity = opacity }
+        highlightOpacity = opacity
+        withoutLayerAnimation { updateHighlight() }
     }
 
+    @objc private func displayOptionsChanged(_ notification: Notification) { refreshColors() }
+
     private func refreshColors() {
+        let workspace = NSWorkspace.shared
+        let reduceMotion = workspace.accessibilityDisplayShouldReduceMotion
+        let reduceTransparency = workspace.accessibilityDisplayShouldReduceTransparency
+        if reduceMotion { wave.removeAnimation(forKey: "dwell") }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             withoutLayerAnimation {
-                highlight.backgroundColor = NSColor.labelColor.cgColor
-                progress.strokeColor = NSColor.controlAccentColor.cgColor
+                let ink = NSColor.labelColor
+                highlight.backgroundColor = reduceTransparency ? nil : ink.cgColor
+                highlight.borderColor = ink.cgColor
+                liquid.isHidden = reduceTransparency
+                liquid.colors = [ink.withAlphaComponent(0.24).cgColor, ink.withAlphaComponent(0.08).cgColor]
+                waveEdge.isHidden = reduceMotion
+                waveEdge.strokeColor = ink.withAlphaComponent(reduceTransparency ? 1 : 0.42).cgColor
+                progress.borderColor = ink.withAlphaComponent(reduceTransparency ? 1 : 0.25).cgColor
+                progress.borderWidth = reduceMotion ? 1.5 : 0
+                updateHighlight()
             }
+        }
+    }
+
+    private func updateHighlight() {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            highlight.opacity = highlightOpacity > 0 ? 1 : 0
+            highlight.borderWidth = pressInProgress ? 2 : 1
+        } else {
+            highlight.opacity = highlightOpacity
+            highlight.borderWidth = 0
         }
     }
 

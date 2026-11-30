@@ -73,31 +73,21 @@ struct DwellButton<Label: View>: View {
     @State private var owner = UUID()
     @State private var isCountingDown = false
     @State private var isConfirming = false
+    @State private var coverage = CGFloat.zero
+    @State private var clickFeedback: Task<Void, Never>?
 
     private var canDwell: Bool { dwellToOpenEnabled && isEnabled && allowsDwell && !isConfirming }
-    private var highlight: RoundedRectangle { RoundedRectangle(cornerRadius: 7) }
 
     var body: some View {
         Button {
             cancelDwell()
+            showClickFeedback()
             action()
         } label: {
             label().contentShape(Rectangle())
         }
         .overlay {
-            if isCountingDown {
-                highlight
-                    .fill(Color.accentColor.opacity(0.14))
-                    .overlay(highlight.strokeBorder(Color.accentColor.opacity(0.60), lineWidth: 1))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            Capsule()
-                .fill(Color.accentColor)
-                .frame(height: 2)
-                .scaleEffect(x: isCountingDown ? 1 : 0, y: 1, anchor: .leading)
+            LiquidButtonCoverage(progress: coverage)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -116,7 +106,12 @@ struct DwellButton<Label: View>: View {
         .onReceive(NotificationCenter.default.publisher(for: .cancelDwellActivation)) { _ in cancelDwell() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in cancelDwell() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in cancelDwell() }
-        .onDisappear(perform: endHover)
+        .onDisappear {
+            endHover()
+            clickFeedback?.cancel()
+            clickFeedback = nil
+            clearCoverage()
+        }
         .alert("执行「\(target)」？", isPresented: $isConfirming) {
             Button("取消", role: .cancel) { }
             Button("继续") { if isEnabled { action() } }
@@ -128,15 +123,20 @@ struct DwellButton<Label: View>: View {
               preview?.canStart(at: NSEvent.mouseLocation) != false else { return }
         let started = activation.pointerEntered(seconds: dwellOpenSeconds) {
             isCountingDown = false
+            clearCoverage()
             guard NSEvent.pressedMouseButtons == 0 else { preview?.clear(owner: owner); return }
             if let preview, !preview.finish(owner: owner, at: NSEvent.mouseLocation) { return }
             if confirmOnDwell { isConfirming = true }
             else { action() }
         }
         if started {
+            clickFeedback?.cancel()
+            clickFeedback = nil
+            clearCoverage()
+            isCountingDown = true
             preview?.show(confirmOnDwell ? "\(target)（确认）" : target, owner: owner)
             withAnimation(reduceMotion ? nil : .linear(duration: DwellPreferences.clamp(dwellOpenSeconds))) {
-                isCountingDown = true
+                coverage = 1
             }
         }
     }
@@ -145,13 +145,88 @@ struct DwellButton<Label: View>: View {
         guard isCountingDown else { return }
         activation.cancel()
         isCountingDown = false
+        clearCoverage()
         preview?.clear(owner: owner)
     }
 
     private func endHover() {
         activation.pointerExited()
+        if isCountingDown { clearCoverage() }
         isCountingDown = false
         preview?.clear(owner: owner)
+    }
+
+    private func showClickFeedback() {
+        clickFeedback?.cancel()
+        clearCoverage()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { coverage = 1 }
+        clickFeedback = Task {
+            do { try await Task.sleep(for: .milliseconds(190)) } catch { return }
+            guard !Task.isCancelled else { return }
+            clickFeedback = nil
+            clearCoverage()
+        }
+    }
+
+    private func clearCoverage() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { coverage = 0 }
+    }
+}
+
+struct LiquidButtonCoverage: View {
+    let progress: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let simple = reduceTransparency || contrast == .increased
+        let accent = Color.accentColor
+        ZStack {
+            LiquidWave(progress: progress, drawsFrontOnly: false)
+                .fill(LinearGradient(colors: simple ? [accent.opacity(0.24), accent.opacity(0.24)] : [
+                    .white.opacity(dark ? 0.32 : 0.42),
+                    accent.opacity(dark ? 0.23 : 0.16),
+                    accent.opacity(dark ? 0.42 : 0.27)
+                ], startPoint: .topLeading, endPoint: .bottomTrailing))
+            LiquidWave(progress: progress, drawsFrontOnly: true)
+                .stroke(LinearGradient(colors: simple ? [accent, accent] : [
+                    .white.opacity(0.68), accent.opacity(dark ? 0.72 : 0.58)
+                ], startPoint: .top, endPoint: .bottom), lineWidth: simple ? 1.5 : 1.1)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+struct LiquidWave: Shape {
+    var progress: CGFloat
+    let drawsFrontOnly: Bool
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let fraction = min(max(progress, 0), 1)
+        guard fraction > 0, !rect.isEmpty else { return Path() }
+        let front = rect.minX + rect.width * fraction
+        let swell = min(9, rect.height * 0.34, rect.width * 0.13) * 4 * fraction * (1 - fraction)
+        let head = CGPoint(x: front, y: rect.minY)
+        var path = Path()
+        path.move(to: drawsFrontOnly ? head : rect.origin)
+        if !drawsFrontOnly { path.addLine(to: head) }
+        path.addCurve(to: CGPoint(x: front, y: rect.maxY),
+                      control1: CGPoint(x: front - swell * 0.42, y: rect.minY + rect.height * 0.23),
+                      control2: CGPoint(x: front + swell, y: rect.minY + rect.height * 0.71))
+        if !drawsFrontOnly {
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.closeSubpath()
+        }
+        return path
     }
 }
 

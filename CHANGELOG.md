@@ -2,6 +2,8 @@
 
 ## 2026-11-30
 
+- **Wings 2.3.1（Build 27）** · 新增窗口拖动、更通透的液态玻璃和从左到右的按钮覆盖动画。详见[Wings 更新日志](apps/lanxia/CHANGELOG.md)。
+
 - **Wings 2.3.0（Build 26）** · 横向自适应面板、可调悬停、液态玻璃动画与常驻 AI，支持聊天直接引用中转站文件。详见[Wings 更新日志](apps/lanxia/CHANGELOG.md)。
 
 ## 2026-11-26

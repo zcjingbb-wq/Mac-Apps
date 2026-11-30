@@ -1,9 +1,11 @@
 import AppKit
+import SwiftUI
 
 enum PanelGeometry {
     static let defaultSize = NSSize(width: 860, height: 570)
     private static let minimumSize = NSSize(width: 480, height: 400)
     private static let preference = "wings.panelSize"
+    private static let positionPreference = "wings.panelTopLeft"
 
     static func preferredSize(from defaults: UserDefaults) -> NSSize {
         guard let saved = defaults.array(forKey: preference) as? [Double], saved.count == 2,
@@ -13,6 +15,16 @@ enum PanelGeometry {
 
     static func storePreferredSize(_ size: NSSize, in defaults: UserDefaults) {
         defaults.set([Double(size.width), Double(size.height)], forKey: preference)
+    }
+
+    static func preferredTopLeft(from defaults: UserDefaults) -> NSPoint? {
+        guard let saved = defaults.array(forKey: positionPreference) as? [Double], saved.count == 2,
+              saved.allSatisfy(\.isFinite) else { return nil }
+        return NSPoint(x: saved[0], y: saved[1])
+    }
+
+    static func storePreferredTopLeft(_ point: NSPoint, in defaults: UserDefaults) {
+        defaults.set([Double(point.x), Double(point.y)], forKey: positionPreference)
     }
 
     static func availableFrame(on visibleFrame: NSRect) -> NSRect {
@@ -29,6 +41,24 @@ enum PanelGeometry {
         let top = anchor.map { min(bounds.maxY, $0.minY - 6) } ?? bounds.maxY
         return clampedFrame(NSRect(x: centerX - size.width / 2, y: top - size.height,
                                    width: size.width, height: size.height), in: bounds)
+    }
+
+    static func placement(for preferred: NSSize, topLeft: NSPoint, in bounds: NSRect) -> NSRect {
+        let size = clampedSize(preferred, in: bounds)
+        return clampedFrame(NSRect(x: topLeft.x, y: topLeft.y - size.height,
+                                   width: size.width, height: size.height), in: bounds)
+    }
+
+    static func nearestDisplayIndex(to point: NSPoint, in displayBounds: [NSRect]) -> Int? {
+        displayBounds.indices.min { first, second in
+            distance(from: point, to: displayBounds[first]) < distance(from: point, to: displayBounds[second])
+        }
+    }
+
+    private static func distance(from point: NSPoint, to bounds: NSRect) -> CGFloat {
+        let x = min(max(point.x, bounds.minX), bounds.maxX)
+        let y = min(max(point.y, bounds.minY), bounds.maxY)
+        return hypot(point.x - x, point.y - y)
     }
 
     static func clampedFrame(_ frame: NSRect, in bounds: NSRect) -> NSRect {
@@ -51,6 +81,59 @@ enum PanelGeometry {
         let minimum = minimumSize(in: bounds)
         return NSSize(width: min(max(size.width, minimum.width), bounds.width),
                       height: min(max(size.height, minimum.height), bounds.height))
+    }
+}
+
+struct PanelDragRegion: NSViewRepresentable {
+    let isEnabled: Bool
+
+    func makeNSView(context: Context) -> PanelDragRegionView { PanelDragRegionView() }
+
+    func updateNSView(_ view: PanelDragRegionView, context: Context) {
+        view.isEnabled = isEnabled
+    }
+}
+
+@MainActor final class PanelDragRegionView: NSView {
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            toolTip = isEnabled ? "拖动移动窗口" : nil
+            setAccessibilityElement(isEnabled)
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        toolTip = "拖动移动窗口"
+        setAccessibilityElement(true)
+        setAccessibilityLabel("移动窗口")
+        setAccessibilityRole(.handle)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isEnabled }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if isEnabled { addCursorRect(bounds, cursor: .openHand) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isEnabled else { return }
+        let width = min(28, bounds.width - 4)
+        guard width > 0 else { return }
+        let grip = NSRect(x: bounds.midX - width / 2, y: bounds.midY - 1.5, width: width, height: 3)
+        NSColor.secondaryLabelColor.withAlphaComponent(0.62).setFill()
+        NSBezierPath(roundedRect: grip, xRadius: 1.5, yRadius: 1.5).fill()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, let window, window.attachedSheet == nil else { return }
+        window.performDrag(with: event)
     }
 }
 

@@ -68,13 +68,12 @@ private let panelCornerRadius: CGFloat = 24
         let view: NSView
         if #available(macOS 26.0, *), next == .glass {
             let glass = NSGlassEffectView(frame: bounds)
-            // Regular glass adapts to the desktop beneath long-form content.
-            glass.style = .regular
+            glass.style = .clear
             glass.cornerRadius = panelCornerRadius
             view = glass
         } else if next == .material {
             let material = NSVisualEffectView(frame: bounds)
-            material.material = .popover
+            material.material = .menu
             material.blendingMode = .behindWindow
             material.state = .active
             material.wantsLayer = true
@@ -166,10 +165,10 @@ private struct StashGlassSurface: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     private var translucentFill: Color {
-        if colorScheme == .dark {
-            return .white.opacity(emphasis ? 0.11 : 0.06)
-        }
-        return .white.opacity(emphasis ? 0.32 : 0.17)
+        let opacity = colorScheme == .dark
+            ? (emphasis ? 0.38 : 0.23)
+            : (emphasis ? 0.40 : 0.24)
+        return Color(nsColor: .windowBackgroundColor).opacity(opacity)
     }
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -215,21 +214,14 @@ private struct StashGlassPanelEdge: ViewModifier {
         content
             .background {
                 if !usesSolidSurface {
-                    ZStack {
-                        shape.fill(EllipticalGradient(
-                            colors: [Color(red: 0.82, green: 0.93, blue: 1)
-                                .opacity(isDark ? 0.14 : 0.22), .clear],
-                            center: UnitPoint(x: 0.18, y: 0), endRadiusFraction: 0.66
-                        ))
-                        shape.fill(LinearGradient(stops: [
-                            .init(color: .white.opacity(isDark ? 0.075 : 0.15), location: 0),
-                            .init(color: .clear, location: 0.25),
-                            .init(color: .clear, location: 0.83),
-                            .init(color: .black.opacity(isDark ? 0.08 : 0.022), location: 1)
-                        ], startPoint: .top, endPoint: .bottom))
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    // The header gets a shallow contrast wash; the body exposes native refraction.
+                    shape.fill(LinearGradient(stops: [
+                        .init(color: Color(nsColor: .windowBackgroundColor)
+                            .opacity(isDark ? 0.29 : 0.25), location: 0),
+                        .init(color: .clear, location: 0.14)
+                    ], startPoint: .top, endPoint: .bottom))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             .clipShape(shape)
@@ -241,11 +233,11 @@ private struct StashGlassPanelEdge: ViewModifier {
                         .accessibilityHidden(true)
                 } else {
                     shape.strokeBorder(LinearGradient(stops: [
-                        .init(color: .white.opacity(isDark ? 0.58 : 0.87), location: 0),
-                        .init(color: .white.opacity(isDark ? 0.31 : 0.56), location: 0.18),
-                        .init(color: .primary.opacity(isDark ? 0.14 : 0.22), location: 0.65),
-                        .init(color: .white.opacity(isDark ? 0.36 : 0.67), location: 1)
-                    ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.9)
+                        .init(color: .white.opacity(isDark ? 0.44 : 0.72), location: 0),
+                        .init(color: .white.opacity(isDark ? 0.13 : 0.31), location: 0.28),
+                        .init(color: .primary.opacity(isDark ? 0.12 : 0.17), location: 0.72),
+                        .init(color: .white.opacity(isDark ? 0.28 : 0.52), location: 1)
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

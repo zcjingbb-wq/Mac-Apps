@@ -31,6 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var companionPanel: CompanionPanel!
     private var resizeHandle: PanelResizeHandle!
     private var panelSize = PanelGeometry.preferredSize(from: .standard)
+    private var panelTopLeft = PanelGeometry.preferredTopLeft(from: .standard)
+    private var panelDragOrigin: NSPoint?
+    private var panelDragCompletion: Task<Void, Never>?
     private var isWaitingForCompressionToQuit = false
     private var dwellEventMonitor: Any?
     private var subscriptions = Set<AnyCancellable>()
@@ -85,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if let dwellEventMonitor { NSEvent.removeMonitor(dwellEventMonitor) }
+        finishPanelMove()
         stopAllScreenAccess(); voiceInput.cancel(); ArchiveService.shared.cancel(); chat.shutdown()
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -152,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let initialFrame = NSRect(origin: .zero, size: initialSize)
         companionPanel = CompanionPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
         companionPanel.delegate = self
+        companionPanel.onDragStarted = { [weak self] in self?.trackPanelMove() }
         companionPanel.title = "Wings 主面板"
         companionPanel.identifier = .lanxiaPanel
         companionPanel.isReleasedWhenClosed = false
@@ -252,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func hideCompanion() {
         NotificationCenter.default.post(name: .cancelDwellActivation, object: nil)
+        finishPanelMove()
         endScreenCapture(); voiceInput.cancel(); companionPanel.orderOut(nil)
     }
     @objc private func stopScreenSession() { endScreenCapture(); screenSession.stop() }
@@ -294,24 +300,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func toggleExpandedPanel() {
         guard companionPanel.attachedSheet == nil else { return }
+        finishPanelMove()
         navigation.isExpanded.toggle()
         positionCompanion(animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
     private func positionCompanion(animate: Bool = false) {
+        cancelPanelMoveTracking()
         let button = statusItem?.button
         let anchor = button.flatMap { button in
             button.window?.convertToScreen(button.convert(button.bounds, to: nil))
         }
-        guard let screen = button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let screens = NSScreen.screens
+        let rememberedDisplay = panelTopLeft.flatMap { topLeft in
+            PanelGeometry.nearestDisplayIndex(to: topLeft, in: screens.map(\.visibleFrame)).map { screens[$0] }
+        }
+        guard let screen = rememberedDisplay ?? button?.window?.screen ?? NSScreen.main ?? screens.first else { return }
         let visible = PanelGeometry.availableFrame(on: screen.visibleFrame)
         let expanded = navigation.isExpanded
-        let frame = expanded ? visible : PanelGeometry.placement(for: panelSize, under: anchor, in: visible)
+        let regularFrame = panelTopLeft.map { PanelGeometry.placement(for: panelSize, topLeft: $0, in: visible) }
+            ?? PanelGeometry.placement(for: panelSize, under: anchor, in: visible)
         resizeHandle.isHidden = expanded
+        companionPanel.isMovable = !expanded
+        setPanelSizeLimits(in: visible, expanded: expanded)
+        companionPanel.setFrame(expanded ? visible : regularFrame, display: true, animate: animate)
+    }
+
+    private func setPanelSizeLimits(in visible: NSRect, expanded: Bool) {
         companionPanel.minSize = .zero
         companionPanel.maxSize = visible.size
         companionPanel.minSize = expanded ? visible.size : PanelGeometry.minimumSize(in: visible)
-        companionPanel.setFrame(frame, display: true, animate: animate)
+    }
+
+    private func trackPanelMove() {
+        finishPanelMove()
+        panelDragOrigin = companionPanel.frame.origin
+        panelDragCompletion = Task { [weak self] in
+            do {
+                // The Window Server owns this drag and may consume the mouse-up.
+                repeat { try await Task.sleep(for: .milliseconds(50)) }
+                while NSEvent.pressedMouseButtons & 1 != 0
+                // Give AppKit time to apply the final frame before reading it.
+                try await Task.sleep(for: .milliseconds(40))
+            } catch { return }
+            self?.finishPanelMove()
+        }
+    }
+
+    private func cancelPanelMoveTracking() {
+        panelDragCompletion?.cancel()
+        panelDragCompletion = nil
+        panelDragOrigin = nil
+    }
+
+    private func finishPanelMove() {
+        let initialOrigin = panelDragOrigin
+        cancelPanelMoveTracking()
+        guard let initialOrigin, let companionPanel, !navigation.isExpanded,
+              companionPanel.frame.origin != initialOrigin, let screen = companionPanel.screen else { return }
+        let visible = PanelGeometry.availableFrame(on: screen.visibleFrame)
+        let frame = PanelGeometry.clampedFrame(companionPanel.frame, in: visible)
+        setPanelSizeLimits(in: visible, expanded: false)
+        if frame != companionPanel.frame { companionPanel.setFrame(frame, display: true) }
+        rememberPanelPosition(of: frame)
+    }
+
+    private func rememberPanelPosition(of frame: NSRect) {
+        let topLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        panelTopLeft = topLeft
+        PanelGeometry.storePreferredTopLeft(topLeft, in: .standard)
     }
 
     private func resizeCompanion(from initialFrame: NSRect, by delta: NSPoint) {
@@ -334,6 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if frame != companionPanel.frame { companionPanel.setFrame(frame, display: true) }
         panelSize = frame.size
         PanelGeometry.storePreferredSize(panelSize, in: .standard)
+        if panelTopLeft != nil { rememberPanelPosition(of: frame) }
     }
 
     @objc private func screenLayoutChanged() {
@@ -353,12 +411,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func showCompression() { showCompanion(page: .files, focus: true) }
     @objc private func showAbout() {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.1"
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Wings", .applicationVersion: version, .credits: NSAttributedString(string: "菜单栏文件中转站 · DeepSeek Harness\n日程提醒 · ZIP 文件压缩 · Outlook 邮件")])
     }
 }
 
 final class CompanionPanel: NSPanel {
+    var onDragStarted: (() -> Void)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func performDrag(with event: NSEvent) {
+        guard isMovable, attachedSheet == nil else { return }
+        onDragStarted?()
+        super.performDrag(with: event)
+    }
 }

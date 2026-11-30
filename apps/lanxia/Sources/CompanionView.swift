@@ -276,7 +276,9 @@ struct CompanionView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 7).padding(.vertical, 4)
                 .background(.primary.opacity(0.045), in: Capsule())
-            Spacer(minLength: 2)
+            PanelDragRegion(isEnabled: !navigation.isExpanded)
+                .frame(minWidth: 24, maxWidth: .infinity)
+                .frame(height: 27)
             if screenSession.capture.isRunning || screenSession.capture.isSelecting {
                 DwellButton(target: "停止屏幕会话", action: { screenSession.stop() }) { Image(systemName: "stop.circle.fill") }
                     .help("屏幕会话进行中，点击停止").accessibilityLabel("停止屏幕会话")
