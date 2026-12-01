@@ -1,0 +1,23 @@
+--- a/scripts/shim/mgba_shim.c
++++ b/scripts/shim/mgba_shim.c
+@@ -407,6 +407,20 @@
+ EXPORT int mgbawasm_sram_load(const void* data, int bytes) {
+ 	if (!core || !data || bytes <= 0) {
+ 		return 0;
++	}
++	if (core->platform(core) == mPLATFORM_GBA) {
++		/* Before the first cartridge access mGBA may have neither a detected
++		 * save type nor a save file. A writable VFile keeps the imported
++		 * bytes available when the save type is detected later. */
++		struct VFile* save = VFileMemChunk(data, (size_t) bytes);
++		if (!save) {
++			return 0;
++		}
++		if (!core->loadSave(core, save)) {
++			save->close(save);
++			return 0;
++		}
++		return 1;
+ 	}
+ 	return core->savedataRestore(core, data, (size_t) bytes, true) ? 1 : 0;
+ }

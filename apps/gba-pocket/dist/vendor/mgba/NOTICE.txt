@@ -1,0 +1,25 @@
+This directory contains the runtime files from @wasm-gaming/mgba-wasm 0.3.1.
+The package includes mGBA (Jeffrey Pfau and contributors) and the
+wasm-gaming wrapper, distributed under the Mozilla Public License 2.0.
+
+Corresponding wrapper source and WebAssembly build instructions:
+https://github.com/wasm-gaming/mGBA-wasm/tree/feb5056a1980c41aa2f7262faea4aabb70f2cb59
+Pinned mGBA source:
+https://github.com/mgba-emu/mgba/tree/c034660f007c543233f1cadeb0ca13c71afd8f41
+Upstream distribution and integrity metadata:
+https://registry.npmjs.org/@wasm-gaming%2fmgba-wasm/0.3.1
+
+The bundled mgba.js and mgba.wasm were rebuilt with Emscripten 7.0.0
+using the linked upstream wrapper and the adjacent sram-restore.patch,
+which makes GBA save bytes available before the game first reads them.
+From the wrapper checkout, apply the patch with patch -p1 and run
+bash scripts/build-mgba.sh with Emscripten and CMake installed.
+
+The distributed mgba.core.js includes an adapter to GBA Pocket's
+dist/battery.js for save storage in the hosted and local-file versions.
+Both files are distributed as editable JavaScript source.
+
+The wrapper bundles @wasm-gaming/engine-specs, MIT licensed:
+https://github.com/wasm-gaming/engine-specs
+
+The GBA core uses mGBA's high-level BIOS implementation.
