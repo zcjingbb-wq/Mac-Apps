@@ -1,5 +1,9 @@
 # 应用更新日志
 
+## 2026-12-01
+
+- **方野 · Voxel Reach 0.1.0** · 首个可玩的网页体素沙盒，支持种子世界、创造建造、方野 JSON 模组热装卸与实时光影切换。详见[方野更新日志](apps/voxel-reach/CHANGELOG.md)。
+
 ## 2026-11-30
 
 - **WRO Autopilot 0.1.0** · 新增未来工程师无人驾驶车载参考实现，包含本地视觉、闭环控制、泊车规划、下位机固件和仿真验收。详见[WRO Autopilot 更新日志](apps/wro-autopilot/CHANGELOG.md)。

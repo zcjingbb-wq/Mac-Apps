@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111b18">
+  <meta name="description" content="方野是一款可改变地形、搭建方块，并自由装卸模组和光影的网页沙盒游戏。">
+  <title>方野 · Voxel Reach</title>
+  <link rel="icon" href="./favicon.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-mode="title">
+  <canvas id="world" aria-label="方野三维世界"></canvas>
+  <div class="world-shade" aria-hidden="true"></div>
+  <header class="topbar">
+    <button class="brand" id="brand" type="button" aria-label="方野，返回封面">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span><b>方野</b><small>VOXEL REACH</small></span>
+    </button>
+    <nav aria-label="游戏菜单">
+      <button type="button" data-panel="world"><span class="nav-icon">◇</span>世界</button>
+      <button type="button" data-panel="mods"><span class="nav-icon">⧉</span>模组 <span class="count" id="mod-count">0</span></button>
+      <button type="button" data-panel="lighting"><span class="nav-icon">☼</span>光影</button>
+    </nav>
+    <div class="utilities">
+      <button class="icon-button" data-panel="help" type="button" aria-label="操作指南" title="操作指南">?</button>
+      <button class="icon-button fullscreen" id="fullscreen" type="button" aria-label="全屏" title="全屏">⛶</button>
+    </div>
+  </header>
+
+  <main class="cover" id="cover">
+    <section class="intro">
+      <div class="eyebrow"><span></span>体素创造沙盒</div>
+      <h1>方野<span aria-hidden="true">.</span></h1>
+      <p class="wordmark">VOXEL REACH</p>
+      <p class="description">从一块方块开始。<br>穿过河谷，搭出属于你的世界。</p>
+      <div class="intro-actions">
+        <button class="button primary" id="enter" type="button" disabled><span>正在生成世界</span><span class="play" aria-hidden="true">▸</span></button>
+        <button class="button secondary" data-panel="world" type="button"><span aria-hidden="true">＋</span> 新建世界</button>
+      </div>
+      <p class="intro-hint" id="intro-hint">浏览器本地存档 · 创造模式</p>
+    </section>
+    <aside class="scene-info">
+      <div class="locator" aria-hidden="true">⌖</div>
+      <div><small>当前世界</small><strong id="scene-name">琥珀河谷</strong><span id="scene-seed">amber-valley</span></div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <button id="status-light" type="button" data-panel="lighting"><span class="light-dot"></span> <span id="light-status">琥珀天光</span></button>
+    <span class="cover-version">创造模式 <span>·</span> v0.1.0</span>
+  </footer>
+
+  <div id="hud" class="hud" hidden>
+    <div class="reticle" aria-hidden="true"></div>
+    <div class="coordinates" id="coordinates"></div>
+    <button class="hud-menu" data-panel="pause" type="button" aria-label="暂停游戏">☰ <span>暂停</span></button>
+    <div class="tray">
+      <div class="tray-label" id="selected-name"></div>
+      <div class="hotbar" id="hotbar" aria-label="方块快捷栏"></div>
+      <div class="tray-hint" id="tray-hint"><kbd>E</kbd> 方块 <span>·</span> <kbd>F</kbd> 飞行 <span>·</span> <kbd>M</kbd> 模组 <span>·</span> <kbd>L</kbd> 光影</div>
+    </div>
+    <div class="touch-controls" aria-label="触屏控制">
+      <div class="direction-pad">
+        <button type="button" data-hold="KeyW" aria-label="前进">↑</button>
+        <button type="button" data-hold="KeyA" aria-label="左移">←</button>
+        <button type="button" data-hold="KeyS" aria-label="后退">↓</button>
+        <button type="button" data-hold="KeyD" aria-label="右移">→</button>
+      </div>
+      <div class="touch-actions">
+        <button type="button" data-world-action="break">挖掘</button><button type="button" data-world-action="place">放置</button>
+        <button type="button" data-hold="Space">跳跃 / 升</button><button type="button" data-hold="ShiftLeft">下降</button>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="panel" aria-labelledby="panel-title">
+    <div class="panel-header">
+      <div><p class="panel-kicker" id="panel-kicker"></p><h2 id="panel-title"></h2></div>
+      <button type="button" class="icon-button" id="close-panel" aria-label="关闭">×</button>
+    </div>
+    <div class="panel-content" id="panel-content"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript><p class="boot-error">请启用 JavaScript 以运行方野。</p></noscript>
+  <input type="file" id="mod-file" accept=".json,application/json" hidden>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

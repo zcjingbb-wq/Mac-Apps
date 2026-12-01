@@ -1,0 +1,11 @@
+{
+  "id": "tidal-stone",
+  "name": "潮痕石作",
+  "description": "三种冷色建材，适合搭桥、修葺码头和铺设步道。",
+  "version": "1.0.0",
+  "blocks": [
+    { "id": "tidal-slate", "name": "潮纹板岩", "color": "#4b8190", "pattern": "stone" },
+    { "id": "salt-brick", "name": "潮盐砖", "color": "#bfd2c7", "pattern": "brick" },
+    { "id": "sea-glass", "name": "海砂晶", "color": "#68bdad", "pattern": "crystal" }
+  ]
+}

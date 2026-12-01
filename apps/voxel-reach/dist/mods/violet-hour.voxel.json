@@ -1,0 +1,24 @@
+{
+  "id": "violet-hour",
+  "name": "暮紫时分",
+  "description": "低角度的桃色夕阳和淡紫色雾气，附带一块暮紫灯石。",
+  "version": "1.0.0",
+  "blocks": [
+    { "id": "violet-lamp", "name": "暮紫灯石", "color": "#b994ed", "pattern": "glow", "glow": true }
+  ],
+  "lighting": [
+    {
+      "id": "violet-sunset",
+      "name": "暮紫夕照",
+      "sky": "#65528b",
+      "horizon": "#ffb09d",
+      "fog": "#b18eae",
+      "sunColor": "#ffb295",
+      "ambientColor": "#af90de",
+      "sunIntensity": 1.45,
+      "ambientIntensity": 0.76,
+      "shadows": true,
+      "sunAngle": 12
+    }
+  ]
+}
